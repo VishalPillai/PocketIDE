@@ -1,0 +1,21 @@
+▶ Running record prg 21.py
+Generated: 2026-10-15 16:43:39
+
+Enter new book id: yo
+
+
+⚠ STDERR:
+Traceback (most recent call last):
+  File "/data/data/com.pocketide.app/files/chaquopy/AssetFinder/app/pocketide_helpers.py", line 190, in _capture_and_run
+  File "stdlib/runpy.py", line 265, in run_path
+  File "stdlib/runpy.py", line 97, in _run_module_code
+  File "stdlib/runpy.py", line 87, in _run_code
+  File "/data/user/0/com.pocketide.app/cache/python_exec/script.py", line 29, in <module>
+    add_book()
+  File "/data/user/0/com.pocketide.app/cache/python_exec/script.py", line 8, in add_book
+    r = int(input("Enter new book id: "))
+ValueError: invalid literal for int() with base 10: 'yo'
+/data/data/com.pocketide.app/files/chaquopy/AssetFinder/app/pocketide_helpers.py:202: ResourceWarning: unclosed file <_io.TextIOWrapper name='Inventory.csv' mode='w' encoding='UTF-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+
+── Process exited with code 1 (4.5s) ──
