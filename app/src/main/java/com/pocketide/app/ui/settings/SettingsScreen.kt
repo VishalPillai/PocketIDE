@@ -1,0 +1,320 @@
+﻿package com.pocketide.app.ui.settings
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.pocketide.app.viewmodel.AiViewModel
+import com.pocketide.app.viewmodel.SettingsViewModel
+
+private val PROVIDER_PRESETS = listOf(
+    "free" to "Free AI (Preloaded)",
+    "gemini" to "Google Gemini (Free Tier)",
+    "groq" to "Groq (Free Tier)",
+    "openrouter" to "OpenRouter (Free Models)",
+    "openai" to "OpenAI",
+    "anthropic" to "Anthropic",
+    "ollama" to "Ollama (Local)",
+    "custom" to "Custom"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    settingsVm: SettingsViewModel,
+    aiVm: AiViewModel,
+    onRevokeFolder: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val darkTheme by settingsVm.darkThemeState
+    val fontSize by settingsVm.fontSizeState
+    val softWrap by settingsVm.softWrapState
+    val tabWidth by settingsVm.tabWidthState
+    val aiBaseUrl by settingsVm.aiBaseUrlState
+    val aiRequestPath by settingsVm.aiRequestPathState
+    val aiModel by settingsVm.aiModelState
+    val aiProviderPreset by settingsVm.aiProviderPresetState
+    val aiCustomBodyTemplate by settingsVm.aiCustomBodyTemplateState
+    val aiCustomResponsePath by settingsVm.aiCustomResponsePathState
+
+    var apiKeyInput by remember { mutableStateOf(aiVm.apiKey) }
+    var apiKeyVisible by remember { mutableStateOf(false) }
+    var apiKeySaved by remember { mutableStateOf(false) }
+    var presetExpanded by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier.padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(vertical = 16.dp)
+    ) {
+        item { Text("Editor", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp)) }
+
+        item {
+            SettingRow("Dark theme") {
+                Switch(checked = darkTheme, onCheckedChange = { settingsVm.setDarkTheme(it) })
+            }
+        }
+
+        item {
+            Column {
+                Text("Font size: ${fontSize.toInt()}sp")
+                Slider(
+                    value = fontSize,
+                    onValueChange = { settingsVm.setFontSize(it) },
+                    valueRange = 10f..28f,
+                    steps = 17
+                )
+            }
+        }
+
+        item {
+            SettingRow("Soft wrap") {
+                Switch(checked = softWrap, onCheckedChange = { settingsVm.setSoftWrap(it) })
+            }
+        }
+
+        item {
+            Column {
+                Text("Tab width: $tabWidth spaces")
+                Slider(
+                    value = tabWidth.toFloat(),
+                    onValueChange = { settingsVm.setTabWidth(it.toInt()) },
+                    valueRange = 2f..8f,
+                    steps = 5
+                )
+            }
+        }
+
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("AI Provider", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+        }
+
+        item {
+            val presetLabel = PROVIDER_PRESETS.firstOrNull { it.first == aiProviderPreset }?.second
+                ?: aiProviderPreset.replaceFirstChar { it.uppercase() }
+            ExposedDropdownMenuBox(expanded = presetExpanded, onExpandedChange = { presetExpanded = !presetExpanded }) {
+                OutlinedTextField(
+                    value = presetLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Provider preset") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(presetExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+                ExposedDropdownMenu(expanded = presetExpanded, onDismissRequest = { presetExpanded = false }) {
+                    PROVIDER_PRESETS.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { settingsVm.setAiProviderPreset(key); presetExpanded = false }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (aiProviderPreset == "free") {
+            item {
+                Surface(
+                    color = Color(0xFF1B3B1E),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF81C784), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Preloaded Free AI is active. No API key or account required.",
+                            color = Color(0xFFA5D6A7),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        } else if (aiProviderPreset == "gemini") {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Free tier API key available from Google AI Studio (aistudio.google.com)",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        } else if (aiProviderPreset == "groq") {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Ultra-fast free tier API key available from Groq (console.groq.com)",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        } else if (aiProviderPreset == "openrouter") {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Free models (Llama 3.2, Gemini Flash Lite) available with key from openrouter.ai",
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = aiBaseUrl,
+                onValueChange = { settingsVm.setAiBaseUrl(it) },
+                label = { Text("Base URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = aiRequestPath,
+                onValueChange = { settingsVm.setAiRequestPath(it) },
+                label = { Text("Request path") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = aiModel,
+                onValueChange = { settingsVm.setAiModel(it) },
+                label = { Text("Model name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            OutlinedTextField(
+                value = apiKeyInput,
+                onValueChange = { apiKeyInput = it; apiKeySaved = false },
+                label = { Text("API Key (encrypted on-device)") },
+                singleLine = true,
+                visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                        Icon(if (apiKeyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { aiVm.setApiKey(apiKeyInput); apiKeySaved = true }) {
+                    Icon(Icons.Default.Save, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Save key")
+                }
+                if (apiKeySaved) {
+                    Text(
+                        "✓ Saved",
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                }
+            }
+        }
+
+        if (aiProviderPreset == "custom") {
+            item {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Custom provider", style = MaterialTheme.typography.labelLarge)
+            }
+            item {
+                OutlinedTextField(
+                    value = aiCustomBodyTemplate,
+                    onValueChange = { settingsVm.setAiCustomBodyTemplate(it) },
+                    label = { Text("Request body template (JSON)") },
+                    placeholder = { Text("{\"model\":\"{{MODEL}}\",\"prompt\":\"{{PROMPT}}\"}") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = aiCustomResponsePath,
+                    onValueChange = { settingsVm.setAiCustomResponsePath(it) },
+                    label = { Text("Response text path (dot-notation)") },
+                    placeholder = { Text("e.g. choices.0.message.content") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Data Controls", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+        }
+
+        item {
+            OutlinedButton(onClick = { aiVm.clearHistory() }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.DeleteSweep, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Clear chat history")
+            }
+        }
+
+        item {
+            OutlinedButton(onClick = onRevokeFolder, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.FolderOff, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Revoke folder access")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, content: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        content()
+    }
+}

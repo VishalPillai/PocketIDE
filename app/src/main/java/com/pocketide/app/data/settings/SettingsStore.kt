@@ -1,0 +1,50 @@
+package com.pocketide.app.data.settings
+
+import android.content.Context
+
+/** Non-sensitive editor and app preferences (theme, font size, wrap, tab width). */
+class SettingsStore(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var darkTheme: Boolean
+        get() = prefs.getBoolean("dark_theme", true)
+        set(v) = prefs.edit().putBoolean("dark_theme", v).apply()
+
+    var fontSize: Float
+        get() = prefs.getFloat("font_size", 14f)
+        set(v) = prefs.edit().putFloat("font_size", v).apply()
+
+    var softWrap: Boolean
+        get() = prefs.getBoolean("soft_wrap", true)
+        set(v) = prefs.edit().putBoolean("soft_wrap", v).apply()
+
+    var tabWidth: Int
+        get() = prefs.getInt("tab_width", 4)
+        set(v) = prefs.edit().putInt("tab_width", v).apply()
+
+    // AI provider (non-sensitive metadata; key stored in Keystore)
+    var aiBaseUrl: String
+        get() = prefs.getString("ai_base_url", "https://text.pollinations.ai") ?: "https://text.pollinations.ai"
+        set(v) = prefs.edit().putString("ai_base_url", v).apply()
+
+    var aiRequestPath: String
+        get() = prefs.getString("ai_request_path", "/") ?: "/"
+        set(v) = prefs.edit().putString("ai_request_path", v).apply()
+
+    var aiModel: String
+        get() = prefs.getString("ai_model", "openai") ?: "openai"
+        set(v) = prefs.edit().putString("ai_model", v).apply()
+
+    /** "free" | "gemini" | "groq" | "openrouter" | "openai" | "anthropic" | "ollama" | "custom" */
+    var aiProviderPreset: String
+        get() = prefs.getString("ai_provider", "free") ?: "free"
+        set(v) = prefs.edit().putString("ai_provider", v).apply()
+
+    var aiCustomBodyTemplate: String
+        get() = prefs.getString("ai_body_template", "") ?: ""
+        set(v) = prefs.edit().putString("ai_body_template", v).apply()
+
+    var aiCustomResponsePath: String
+        get() = prefs.getString("ai_response_path", "") ?: ""
+        set(v) = prefs.edit().putString("ai_response_path", v).apply()
+}

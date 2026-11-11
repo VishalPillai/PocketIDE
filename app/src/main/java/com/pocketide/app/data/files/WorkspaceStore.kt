@@ -1,0 +1,161 @@
+﻿package com.pocketide.app.data.files
+
+import android.content.Context
+import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
+import java.io.File
+
+data class WorkspaceFile(
+    val name: String,
+    val uri: Uri,
+    val isDirectory: Boolean,
+    val depth: Int = 0,
+    val parentUri: Uri? = null
+)
+
+class WorkspaceStore(private val context: Context) {
+    private val prefs = context.getSharedPreferences("workspace", Context.MODE_PRIVATE)
+    private val fallback get() = File(context.filesDir, "workspace").also { it.mkdirs() }
+
+    fun workspaceUri(): Uri = prefs.getString("tree_uri", null)?.let(Uri::parse)
+        ?: Uri.fromFile(fallback)
+
+    fun workspaceName(): String = prefs.getString("workspace_name", null) ?: "Default Workspace"
+
+    fun hasWorkspace(): Boolean = prefs.getString("tree_uri", null) != null
+
+    fun lastFileUri(): Uri? = prefs.getString("last_file_uri", null)?.let(Uri::parse)
+
+    fun setLastFile(uri: Uri) = prefs.edit().putString("last_file_uri", uri.toString()).apply()
+
+    fun clearWorkspaceAccess() {
+        prefs.getString("tree_uri", null)?.let { stored ->
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(stored),
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+        prefs.edit().remove("tree_uri").remove("last_file_uri").remove("workspace_name").apply()
+    }
+
+    fun setWorkspace(uri: Uri) {
+        context.contentResolver.takePersistableUriPermission(
+            uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        )
+        val name = DocumentFile.fromTreeUri(context, uri)?.name ?: "Workspace"
+        prefs.edit()
+            .putString("tree_uri", uri.toString())
+            .putString("workspace_name", name)
+            .apply()
+    }
+
+    fun listFiles(parentUri: Uri = workspaceUri(), depth: Int = 0): List<WorkspaceFile> {
+        return if (parentUri.scheme == "file") {
+            val dir = File(parentUri.path!!)
+            dir.listFiles()
+                ?.sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
+                ?.map { WorkspaceFile(it.name, Uri.fromFile(it), it.isDirectory, depth, parentUri) }
+                ?: emptyList()
+        } else {
+            DocumentFile.fromTreeUri(context, parentUri)?.listFiles()
+                ?.sortedWith(compareByDescending<DocumentFile> { it.isDirectory }.thenBy { it.name?.lowercase() ?: "" })
+                ?.map { WorkspaceFile(it.name ?: "Unnamed", it.uri, it.isDirectory, depth, parentUri) }
+                ?: emptyList()
+        }
+    }
+
+    fun createFile(name: String, content: String, parentUri: Uri? = null): Uri {
+        require(name.matches(Regex("[^\\\\/:\\*?\"<>|]+"))) { "Invalid file name" }
+        val root = parentUri ?: workspaceUri()
+        return if (root.scheme == "file") {
+            File(File(root.path!!), name).also { it.writeText(content) }.let(Uri::fromFile)
+        } else {
+            val file = DocumentFile.fromTreeUri(context, root)
+                ?.createFile("application/octet-stream", name) ?: error("Unable to create file")
+            if (file.name != name && file.name?.endsWith(".txt") == true && !name.endsWith(".txt")) {
+                file.renameTo(name)
+            }
+            write(file.uri, content)
+            file.uri
+        }
+    }
+
+    fun createDirectory(name: String, parentUri: Uri? = null): Uri {
+        val root = parentUri ?: workspaceUri()
+        return if (root.scheme == "file") {
+            File(root.path!!, name).also { it.mkdirs() }.let(Uri::fromFile)
+        } else {
+            DocumentFile.fromTreeUri(context, root)?.createDirectory(name)?.uri
+                ?: error("Unable to create directory")
+        }
+    }
+
+    fun renameFile(uri: Uri, newName: String): Boolean {
+        return if (uri.scheme == "file") {
+            val f = File(uri.path!!)
+            f.renameTo(File(f.parentFile, newName))
+        } else {
+            DocumentFile.fromSingleUri(context, uri)?.renameTo(newName) ?: false
+        }
+    }
+
+    fun deleteFile(uri: Uri): Boolean {
+        return if (uri.scheme == "file") {
+            File(uri.path!!).deleteRecursively()
+        } else {
+            DocumentFile.fromSingleUri(context, uri)?.delete() ?: false
+        }
+    }
+
+    fun importFile(relativePath: String, content: String) {
+        val parts = relativePath.split('/').filter { it.isNotBlank() }
+        require(parts.isNotEmpty())
+        var current = workspaceUri()
+        parts.dropLast(1).forEach { dir ->
+            val existing = if (current.scheme == "file") {
+                File(current.path!!, dir).takeIf { it.isDirectory }?.let(Uri::fromFile)
+            } else {
+                DocumentFile.fromTreeUri(context, current)?.findFile(dir)?.uri
+            }
+            current = existing ?: if (current.scheme == "file") {
+                File(current.path!!, dir).also { it.mkdirs() }.let(Uri::fromFile)
+            } else {
+                DocumentFile.fromTreeUri(context, current)?.createDirectory(dir)?.uri
+                    ?: error("Unable to create directory")
+            }
+        }
+        val fileName = parts.last()
+        val uri = if (current.scheme == "file") {
+            File(current.path!!, fileName).let(Uri::fromFile)
+        } else {
+            DocumentFile.fromTreeUri(context, current)?.findFile(fileName)?.uri
+                ?: DocumentFile.fromTreeUri(context, current)?.createFile("text/plain", fileName)?.uri
+                ?: error("Unable to create file")
+        }
+        write(uri, content)
+    }
+
+    fun read(uri: Uri): String = runCatching {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return ""
+            val f = File(path)
+            if (f.exists()) f.readText() else ""
+        } else {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+        }
+    }.getOrDefault("")
+
+    fun write(uri: Uri, content: String) {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: error("Invalid file uri")
+            File(path).writeText(content)
+        } else {
+            context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(content) }
+                ?: error("Unable to save file")
+        }
+    }
+}

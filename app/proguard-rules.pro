@@ -1,0 +1,6 @@
+-keep class io.github.rosemoe.** { *; }
+-keep class org.eclipse.tm4e.** { *; }
+-dontwarn io.github.rosemoe.**
+-dontwarn org.eclipse.tm4e.**
+-keepattributes *Annotation*
+-keepattributes SourceFile,LineNumberTable

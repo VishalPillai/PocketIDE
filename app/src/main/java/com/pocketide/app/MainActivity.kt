@@ -1,0 +1,1006 @@
+﻿package com.pocketide.app
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModelProvider
+import com.pocketide.app.data.ai.AiRepository
+import com.pocketide.app.data.files.WorkspaceFile
+import com.pocketide.app.data.files.WorkspaceStore
+import com.pocketide.app.data.settings.SettingsStore
+import com.pocketide.app.data.toolchain.ToolchainManager
+import com.pocketide.app.execution.CodeRunner
+import com.pocketide.app.execution.ExecutionResult
+import com.pocketide.app.execution.LiveRunnerCallback
+import com.pocketide.app.security.KeystoreManager
+import com.pocketide.app.ui.ai.AiChatPanel
+import com.pocketide.app.ui.editor.EditorScreen
+import com.pocketide.app.ui.filetree.FileTreePanel
+import com.pocketide.app.ui.home.HomeScreen
+import com.pocketide.app.ui.preview.HtmlPreviewScreen
+import com.pocketide.app.ui.settings.SettingsScreen
+import com.pocketide.app.ui.terminal.TerminalScreen
+import com.pocketide.app.ui.theme.PocketIdeTheme
+import com.pocketide.app.viewmodel.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.zip.ZipInputStream
+
+private enum class Screen { HOME, EDITOR, AI, SETTINGS, TERMINAL, PREVIEW }
+
+@OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
+class MainActivity : ComponentActivity() {
+
+    private lateinit var store: WorkspaceStore
+    private lateinit var keystore: KeystoreManager
+    private lateinit var settingsStore: SettingsStore
+    private lateinit var aiRepo: AiRepository
+    private lateinit var editorVm: EditorViewModel
+    private lateinit var fileTreeVm: FileTreeViewModel
+    private lateinit var aiVm: AiViewModel
+    private lateinit var settingsVm: SettingsViewModel
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        store = WorkspaceStore(this)
+        keystore = KeystoreManager(this)
+        settingsStore = SettingsStore(this)
+        aiRepo = AiRepository(settingsStore, keystore)
+
+        editorVm = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>) =
+                EditorViewModel(store) as T
+        })[EditorViewModel::class.java]
+
+        fileTreeVm = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>) =
+                FileTreeViewModel(store) as T
+        })[FileTreeViewModel::class.java]
+
+        aiVm = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>) =
+                AiViewModel(aiRepo) as T
+        })[AiViewModel::class.java]
+
+        settingsVm = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>) =
+                SettingsViewModel(settingsStore) as T
+        })[SettingsViewModel::class.java]
+
+        setContent {
+            val darkTheme by settingsVm.darkThemeState
+            PocketIdeTheme(darkTheme = darkTheme) {
+                val windowSizeClass = calculateWindowSizeClass(this)
+                val isExpanded = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
+                PocketIdeApp(isExpanded)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun PocketIdeApp(isExpanded: Boolean) {
+        val scope = rememberCoroutineScope()
+        val fontSize by settingsVm.fontSizeState
+        val softWrap by settingsVm.softWrapState
+        var screen by remember { mutableStateOf(Screen.HOME) }
+        var showFileTree by remember { mutableStateOf(true) }
+        var dialog by remember { mutableStateOf<String?>(null) }
+        var newFileParent by remember { mutableStateOf<Uri?>(null) }
+        var newFolderParent by remember { mutableStateOf<Uri?>(null) }
+        var pendingFileName by remember { mutableStateOf("") }
+        var pendingFileType by remember { mutableStateOf("") }
+        var pendingFileParent by remember { mutableStateOf<Uri?>(null) }
+        var gitMessage by remember { mutableStateOf("") }
+
+        var executionResult by remember { mutableStateOf(ExecutionResult(title = "", output = "")) }
+        var isExecuting by remember { mutableStateOf(false) }
+        var isWaitingForInput by remember { mutableStateOf(false) }
+        var inputPrompt by remember { mutableStateOf("") }
+        val inputQueue = remember { LinkedBlockingQueue<String>() }
+        var currentRunJob by remember { mutableStateOf<Job?>(null) }
+        var liveOutput by remember { mutableStateOf("") }
+        var liveError by remember { mutableStateOf("") }
+
+        val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                store.setWorkspace(uri)
+                fileTreeVm.refresh()
+                screen = Screen.EDITOR
+            }
+        }
+
+        fun openFile(file: WorkspaceFile) {
+            if (file.isDirectory) return
+            editorVm.openFile(file.uri, file.name)
+            scope.launch(Dispatchers.IO) {
+                val text = runCatching { store.read(file.uri) }.getOrDefault("")
+                withContext(Dispatchers.Main) {
+                    aiVm.fileContext = text
+                    aiVm.activeFileName = file.name
+                }
+            }
+            screen = Screen.EDITOR
+        }
+
+        LaunchedEffect(screen, editorVm.activeTab?.text) {
+            val tab = editorVm.activeTab
+            if (tab != null) {
+                aiVm.fileContext = tab.text
+                aiVm.activeFileName = tab.name
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            ToolchainManager.init(this@MainActivity)
+            aiVm.onAutoPushCode = { code ->
+                val tab = editorVm.activeTab
+                if (tab != null) {
+                    editorVm.replaceActiveText(code)
+                    scope.launch(Dispatchers.IO) {
+                        store.write(tab.uri, code)
+                    }
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "✓ Overwrote ${tab.name} with clean code",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    screen = Screen.EDITOR
+                }
+            }
+        }
+
+        fun onStopExecution() {
+            isWaitingForInput = false
+            inputPrompt = ""
+            inputQueue.offer("")
+            currentRunJob?.cancel()
+            currentRunJob = null
+            isExecuting = false
+            liveOutput += "\n[Process stopped by user]"
+            executionResult = executionResult.copy(
+                output = liveOutput,
+                exitCode = 130
+            )
+        }
+
+        fun runActiveFile(stdinInput: String = "") {
+            val tab = editorVm.activeTab ?: return
+            editorVm.saveActive()
+
+            val ext = tab.name.substringAfterLast('.', "").lowercase()
+            if (ext == "html" || ext == "htm") {
+                isExecuting = true
+                scope.launch {
+                    val res = CodeRunner.runCode(this@MainActivity, tab.name, tab.text)
+                    executionResult = res
+                    isExecuting = false
+                    screen = Screen.PREVIEW
+                }
+                return
+            }
+
+            screen = Screen.TERMINAL
+            isExecuting = true
+            isWaitingForInput = false
+            inputPrompt = ""
+            inputQueue.clear()
+
+            if (stdinInput.isNotEmpty()) {
+                stdinInput.split("\n").forEach { line -> inputQueue.offer(line) }
+            }
+
+            val initialTitle = when (ext) {
+                "py" -> "Python 3 - ${tab.name}"
+                "c" -> "C - ${tab.name}"
+                "cpp", "cc", "cxx" -> "C++ - ${tab.name}"
+                "cs" -> "C# - ${tab.name}"
+                "rs" -> "Rust - ${tab.name}"
+                "java" -> "Java - ${tab.name}"
+                "kt", "kts" -> "Kotlin - ${tab.name}"
+                "go" -> "Go - ${tab.name}"
+                "ts" -> "TypeScript - ${tab.name}"
+                "rb" -> "Ruby - ${tab.name}"
+                "php" -> "PHP - ${tab.name}"
+                "swift" -> "Swift - ${tab.name}"
+                "dart" -> "Dart - ${tab.name}"
+                "lua" -> "Lua - ${tab.name}"
+                "r" -> "R - ${tab.name}"
+                "scala" -> "Scala - ${tab.name}"
+                "groovy" -> "Groovy - ${tab.name}"
+                "pl" -> "Perl - ${tab.name}"
+                "hs" -> "Haskell - ${tab.name}"
+                "ex", "exs" -> "Elixir - ${tab.name}"
+                "sql" -> "SQL - ${tab.name}"
+                "sh", "bash" -> "Shell - ${tab.name}"
+                "js", "mjs" -> "JavaScript - ${tab.name}"
+                else -> "Runner - ${tab.name}"
+            }
+            liveOutput = ""
+            liveError = ""
+            executionResult = ExecutionResult(title = initialTitle, output = "", error = "")
+
+            val startTime = System.currentTimeMillis()
+
+            val callback = LiveRunnerCallback(
+                onStdoutChunk = { chunk ->
+                    scope.launch(Dispatchers.Main) {
+                        liveOutput += chunk
+                        executionResult = executionResult.copy(output = liveOutput)
+                    }
+                },
+                onStderrChunk = { chunk ->
+                    scope.launch(Dispatchers.Main) {
+                        liveError += chunk
+                        executionResult = executionResult.copy(error = liveError)
+                    }
+                },
+                onInputNeeded = { prompt ->
+                    scope.launch(Dispatchers.Main) {
+                        isWaitingForInput = true
+                        inputPrompt = prompt
+                    }
+                    val line = inputQueue.take()
+                    scope.launch(Dispatchers.Main) {
+                        isWaitingForInput = false
+                        inputPrompt = ""
+                    }
+                    line
+                }
+            )
+
+            currentRunJob?.cancel()
+            currentRunJob = scope.launch(Dispatchers.IO) {
+                val res = try {
+                    CodeRunner.runCode(this@MainActivity, tab.name, tab.text, stdinInput, callback)
+                } catch (ce: CancellationException) {
+                    ExecutionResult(
+                        title = initialTitle,
+                        output = liveOutput + "\n[Process stopped by user]",
+                        error = liveError,
+                        exitCode = 130,
+                        durationMs = System.currentTimeMillis() - startTime
+                    )
+                } catch (t: Throwable) {
+                    ExecutionResult(
+                        title = initialTitle,
+                        output = liveOutput,
+                        error = (liveError.ifEmpty { "" }) + "\n" + (t.message ?: t.stackTraceToString()),
+                        exitCode = 1,
+                        durationMs = System.currentTimeMillis() - startTime
+                    )
+                }
+
+                withContext(Dispatchers.Main) {
+                    executionResult = res
+                    liveOutput = res.output
+                    liveError = res.error
+                    isExecuting = false
+                    isWaitingForInput = false
+                    inputPrompt = ""
+                }
+            }
+        }
+
+        fun handleSendInput(input: String) {
+            if (isExecuting) {
+                val lines = input.split("\n")
+                lines.forEach { line -> inputQueue.offer(line) }
+            } else {
+                runActiveFile(input)
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            store.lastFileUri()?.let { uri ->
+                scope.launch(Dispatchers.IO) {
+                    val allFiles = runCatching { store.listFiles() }.getOrDefault(emptyList())
+                    val matchingFile = allFiles.firstOrNull { it.uri == uri }
+                    if (matchingFile != null) {
+                        withContext(Dispatchers.Main) {
+                            openFile(matchingFile)
+                        }
+                    }
+                }
+            }
+        }
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(when (screen) {
+                            Screen.HOME -> "Pocket IDE"
+                            Screen.EDITOR -> store.workspaceName()
+                            Screen.AI -> "AI Assistant"
+                            Screen.SETTINGS -> "Settings"
+                            Screen.TERMINAL -> "Terminal"
+                            Screen.PREVIEW -> "Preview"
+                        })
+                    },
+                    navigationIcon = {
+                        if (screen != Screen.HOME) {
+                            IconButton({
+                                screen = if (screen == Screen.TERMINAL || screen == Screen.PREVIEW) Screen.EDITOR else Screen.HOME
+                            }) {
+                                Icon(Icons.Default.ArrowBack, "Back")
+                            }
+                        }
+                    },
+                    actions = {
+                        if (screen == Screen.EDITOR) {
+                            if (!isExpanded) {
+                                IconButton({ showFileTree = !showFileTree }) {
+                                    Icon(
+                                        if (showFileTree) Icons.Default.Code else Icons.Default.Folder,
+                                        "Toggle panel"
+                                    )
+                                }
+                            }
+                            IconButton(onClick = ::runActiveFile) {
+                                Icon(Icons.Default.PlayArrow, "Run", tint = Color(0xFF4CAF50))
+                            }
+                            IconButton({ editorVm.saveActive() }) {
+                                Icon(Icons.Default.Save, "Save")
+                            }
+                            IconButton({ screen = Screen.AI }) {
+                                Icon(Icons.Default.SmartToy, "AI")
+                            }
+                            IconButton({ dialog = "menu" }) {
+                                Icon(Icons.Default.MoreVert, "More")
+                            }
+                        } else if (screen == Screen.TERMINAL) {
+                            if (isExecuting) {
+                                IconButton(onClick = ::onStopExecution) {
+                                    Icon(Icons.Default.Stop, "Stop", tint = Color(0xFFFF5252))
+                                }
+                            } else {
+                                IconButton(onClick = { runActiveFile() }) {
+                                    Icon(Icons.Default.Refresh, "Rerun", tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            when (screen) {
+                Screen.HOME -> HomeScreen(
+                    onNewFile = { screen = Screen.EDITOR; dialog = "new_file" },
+                    onOpenFolder = { folderPicker.launch(null) },
+                    onOpenAi = { screen = Screen.AI },
+                    onSettings = { screen = Screen.SETTINGS },
+                    modifier = Modifier.padding(padding)
+                )
+
+                Screen.EDITOR -> {
+                    if (isExpanded) {
+                        Row(Modifier.fillMaxSize().padding(padding)) {
+                            FileTreePanel(
+                                viewModel = fileTreeVm,
+                                workspaceName = store.workspaceName(),
+                                onFileOpen = ::openFile,
+                                onNewFile = { parent -> newFileParent = parent; dialog = "new_file" },
+                                onNewFolder = { parent -> newFolderParent = parent; dialog = "new_folder" },
+                                modifier = Modifier.width(240.dp).fillMaxHeight()
+                            )
+                            VerticalDivider()
+                            EditorScreen(
+                                viewModel = editorVm,
+                                fontSize = fontSize,
+                                softWrap = softWrap,
+                                onOpenExplorer = {},
+                                onOpenAi = { screen = Screen.AI },
+                                onOpenSettings = { screen = Screen.SETTINGS },
+                                onRun = ::runActiveFile,
+                                onAiPromptPush = { prompt -> aiVm.send(prompt) },
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize().padding(padding)) {
+                            if (showFileTree) {
+                                FileTreePanel(
+                                    viewModel = fileTreeVm,
+                                    workspaceName = store.workspaceName(),
+                                    onFileOpen = { file -> openFile(file); showFileTree = false },
+                                    onNewFile = { parent -> newFileParent = parent; dialog = "new_file" },
+                                    onNewFolder = { parent -> newFolderParent = parent; dialog = "new_folder" },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                EditorScreen(
+                                    viewModel = editorVm,
+                                    fontSize = fontSize,
+                                    softWrap = softWrap,
+                                    onOpenExplorer = { showFileTree = true },
+                                    onOpenAi = { screen = Screen.AI },
+                                    onOpenSettings = { screen = Screen.SETTINGS },
+                                    onRun = ::runActiveFile,
+                                    onAiPromptPush = { prompt -> aiVm.send(prompt) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Screen.AI -> {
+                    AiChatPanel(
+                        viewModel = aiVm,
+                        onPushToEditor = { code ->
+                            val tab = editorVm.activeTab
+                            if (tab != null) {
+                                editorVm.replaceActiveText(code)
+                                scope.launch(Dispatchers.IO) {
+                                    store.write(tab.uri, code)
+                                }
+                                android.widget.Toast.makeText(
+                                    this@MainActivity,
+                                    "✓ Code pushed directly to ${tab.name}",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                screen = Screen.EDITOR
+                            }
+                        },
+                        onInsertAtCursor = { code ->
+                            val tab = editorVm.activeTab
+                            if (tab != null) {
+                                editorVm.insertAtActiveCursor(code)
+                                scope.launch(Dispatchers.IO) {
+                                    store.write(tab.uri, tab.text)
+                                }
+                                android.widget.Toast.makeText(
+                                    this@MainActivity,
+                                    "✓ Inserted code into ${tab.name}",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                screen = Screen.EDITOR
+                            }
+                        },
+                        onOpenEditor = { screen = Screen.EDITOR },
+                        modifier = Modifier.fillMaxSize().padding(padding)
+                    )
+                }
+
+                Screen.SETTINGS -> {
+                    SettingsScreen(
+                        settingsVm = settingsVm,
+                        aiVm = aiVm,
+                        onRevokeFolder = {
+                            store.clearWorkspaceAccess()
+                            fileTreeVm.refresh()
+                            screen = Screen.HOME
+                        },
+                        modifier = Modifier.fillMaxSize().padding(padding)
+                    )
+                }
+
+                Screen.TERMINAL -> {
+                    TerminalScreen(
+                        result = executionResult,
+                        isRunning = isExecuting,
+                        isWaitingForInput = isWaitingForInput,
+                        inputPrompt = inputPrompt,
+                        onRerun = { runActiveFile() },
+                        onStop = ::onStopExecution,
+                        onSendInput = ::handleSendInput,
+                        onClose = { screen = Screen.EDITOR },
+                        modifier = Modifier.padding(padding)
+                    )
+                }
+
+                Screen.PREVIEW -> {
+                    HtmlPreviewScreen(
+                        html = executionResult.htmlContent,
+                        fileName = editorVm.activeTab?.name ?: "Preview",
+                        onClose = { screen = Screen.EDITOR },
+                        modifier = Modifier.padding(padding)
+                    )
+                }
+            }
+        }
+
+        when (dialog) {
+            "new_file" -> NewFileDialog(
+                onCreate = { name, type ->
+                    val ext = languageExtensions[type] ?: ".txt"
+                    val finalName = when {
+                        name.contains('.') -> name
+                        name.endsWith(ext, ignoreCase = true) -> name
+                        else -> "$name$ext"
+                    }
+                    if (ToolchainManager.isOnlineLanguage(type) && !ToolchainManager.isInstalled(this@MainActivity, ext)) {
+                        pendingFileName = finalName
+                        pendingFileType = type
+                        pendingFileParent = newFileParent
+                        dialog = "online_execution_info"
+                    } else {
+                        fileTreeVm.createFile(finalName, newFileParent, starterContent(type)) { uri ->
+                            openFile(WorkspaceFile(finalName, uri, false))
+                        }
+                        newFileParent = null
+                        dialog = null
+                    }
+                },
+                onCancel = { newFileParent = null; dialog = null }
+            )
+            "online_execution_info" -> {
+                AlertDialog(
+                    onDismissRequest = {
+                        val fname = pendingFileName
+                        val ftype = pendingFileType
+                        val fparent = pendingFileParent
+                        dialog = null
+                        fileTreeVm.createFile(fname, fparent, starterContent(ftype)) { uri ->
+                            openFile(WorkspaceFile(fname, uri, false))
+                        }
+                        pendingFileParent = null
+                    },
+                    icon = {
+                        Icon(Icons.Default.Cloud, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(32.dp))
+                    },
+                    title = {
+                        Text("$pendingFileType Runs Online by Default", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "$pendingFileName will compile and run using fast online cloud compilers by default with zero local storage overhead.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Speed, null, tint = Color(0xFF81C784), modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "Instant execution (~0.5s) • Zero storage used",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                "Would you like to download offline support to run $pendingFileType completely offline without internet? The app will download and configure it automatically in the background.",
+                                fontSize = 12.sp,
+                                color = Color.Gray
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val fname = pendingFileName
+                                val ftype = pendingFileType
+                                val fparent = pendingFileParent
+                                dialog = null
+                                fileTreeVm.createFile(fname, fparent, starterContent(ftype)) { uri ->
+                                    openFile(WorkspaceFile(fname, uri, false))
+                                }
+                                pendingFileParent = null
+                                android.widget.Toast.makeText(
+                                    this@MainActivity,
+                                    "📥 Downloading offline support for $ftype in background...",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                                scope.launch(Dispatchers.IO) {
+                                    ToolchainManager.downloadToolchain(
+                                        this@MainActivity,
+                                        ftype,
+                                        onProgress = {},
+                                        onComplete = { success, msg ->
+                                            android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                        ) {
+                            Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Download Offline Support")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                val fname = pendingFileName
+                                val ftype = pendingFileType
+                                val fparent = pendingFileParent
+                                dialog = null
+                                fileTreeVm.createFile(fname, fparent, starterContent(ftype)) { uri ->
+                                    openFile(WorkspaceFile(fname, uri, false))
+                                }
+                                pendingFileParent = null
+                            }
+                        ) {
+                            Text("Run Online (Default)")
+                        }
+                    }
+                )
+            }
+            "new_folder" -> NewFolderDialog(
+                onCreate = { name ->
+                    fileTreeVm.createDirectory(name, newFolderParent)
+                    newFolderParent = null
+                    dialog = null
+                },
+                onCancel = { newFolderParent = null; dialog = null }
+            )
+            "menu" -> MenuDialog(
+                onRunWithInput = { dialog = "run_with_input" },
+                onGit = { dialog = "git" },
+                onSettings = { dialog = null; screen = Screen.SETTINGS },
+                onDismiss = { dialog = null }
+            )
+            "run_with_input" -> {
+                var customInput by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { dialog = null },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Input, null, tint = Color(0xFF4CAF50))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Run with Input (stdin)")
+                        }
+                    },
+                    text = {
+                        Column {
+                            Text(
+                                "Enter standard input to provide to ${editorVm.activeTab?.name ?: "the program"} on execution:",
+                                fontSize = 12.sp,
+                                color = Color.LightGray
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = customInput,
+                                onValueChange = { customInput = it },
+                                placeholder = { Text("Enter input (multi-line supported)...") },
+                                minLines = 3,
+                                maxLines = 8,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                dialog = null
+                                runActiveFile(customInput)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
+                        ) {
+                            Text("Run")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { dialog = null }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+            "git" -> GitDialog(
+                onSearch = { query -> withContext(Dispatchers.IO) { searchGithub(query) } },
+                onClone = { repo ->
+                    dialog = null
+                    scope.launch {
+                        gitMessage = "Cloning ${repo.fullName}…"
+                        gitMessage = withContext(Dispatchers.IO) {
+                            runCatching { cloneGithub(repo, store) }
+                                .getOrElse { "Clone failed: ${it.message}" }
+                        }
+                        fileTreeVm.refresh()
+                        dialog = "git_result"
+                    }
+                },
+                onDismiss = { dialog = null }
+            )
+            "git_result" -> AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("Clone complete") },
+                text = { Text(gitMessage) },
+                confirmButton = { TextButton({ dialog = null }) { Text("OK") } }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewFileDialog(onCreate: (String, String) -> Unit, onCancel: () -> Unit) {
+    var name by remember { mutableStateOf("untitled") }
+    var type by remember { mutableStateOf("Python") }
+    var expanded by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("New File") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { newName ->
+                        name = newName
+                        val typedExt = newName.substringAfterLast('.', "")
+                        if (typedExt.isNotEmpty()) {
+                            val matching = languageExtensions.entries.firstOrNull {
+                                it.value.removePrefix(".").equals(typedExt, ignoreCase = true)
+                            }
+                            if (matching != null) {
+                                type = matching.key
+                            }
+                        }
+                    },
+                    label = { Text("File name (e.g. main.py)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                    OutlinedTextField(
+                        value = "$type (${languageExtensions[type] ?: ".txt"})",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Language") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        languageExtensions.keys.forEach { lang ->
+                            DropdownMenuItem(
+                                text = { Text("$lang (${languageExtensions[lang]})") },
+                                onClick = { type = lang; expanded = false }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button({ if (name.isNotBlank()) onCreate(name.trim(), type) }) { Text("Create") }
+        },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun NewFolderDialog(onCreate: (String) -> Unit, onCancel: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("New Folder") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Folder name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = { Button({ if (name.isNotBlank()) onCreate(name.trim()) }) { Text("Create") } },
+        dismissButton = { TextButton(onCancel) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun MenuDialog(
+    onRunWithInput: () -> Unit,
+    onGit: () -> Unit,
+    onSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("More") },
+        text = {
+            Column {
+                TextButton(onRunWithInput) {
+                    Icon(Icons.Default.Input, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Run with Input...")
+                }
+                TextButton(onGit) {
+                    Icon(Icons.Default.Upload, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Clone GitHub Repo")
+                }
+                TextButton(onSettings) {
+                    Icon(Icons.Default.Settings, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Settings")
+                }
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+private data class GithubRepo(
+    val name: String,
+    val fullName: String,
+    val cloneUrl: String,
+    val defaultBranch: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GitDialog(
+    onSearch: suspend (String) -> List<GithubRepo>,
+    onClone: (GithubRepo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf(emptyList<GithubRepo>()) }
+    var selected by remember { mutableStateOf<GithubRepo?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Clone GitHub Repo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it; selected = null },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Search repositories") },
+                        singleLine = true
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = query.isNotBlank() && !loading,
+                        onClick = {
+                            loading = true
+                            scope.launch {
+                                results = runCatching { onSearch(query) }.getOrDefault(emptyList())
+                                loading = false
+                            }
+                        }
+                    ) {
+                        if (loading) CircularProgressIndicator(Modifier.size(16.dp))
+                        else Text("Search")
+                    }
+                }
+                results.forEach { repo ->
+                    ListItem(
+                        headlineContent = { Text(repo.fullName) },
+                        supportingContent = { Text(repo.defaultBranch) },
+                        leadingContent = {
+                            RadioButton(selected = repo == selected, onClick = { selected = repo })
+                        },
+                        modifier = Modifier.clickable { selected = repo }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { selected?.let(onClone) },
+                enabled = selected != null && !loading
+            ) { Text("Clone") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
+    )
+}
+
+private fun searchGithub(query: String): List<GithubRepo> {
+    val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+    val conn = URL("https://api.github.com/search/repositories?q=$encoded&sort=stars&per_page=20")
+        .openConnection() as HttpURLConnection
+    conn.requestMethod = "GET"
+    conn.setRequestProperty("Accept", "application/vnd.github+json")
+    conn.connectTimeout = 10_000
+    conn.readTimeout = 10_000
+    return conn.inputStream.bufferedReader().use { reader ->
+        val items = JSONObject(reader.readText()).getJSONArray("items")
+        (0 until items.length()).map { i ->
+            val item = items.getJSONObject(i)
+            GithubRepo(
+                item.getString("name"),
+                item.getString("full_name"),
+                item.getString("clone_url"),
+                item.optString("default_branch", "main")
+            )
+        }
+    }.also { conn.disconnect() }
+}
+
+private fun cloneGithub(repo: GithubRepo, store: WorkspaceStore): String {
+    val branch = java.net.URLEncoder.encode(repo.defaultBranch, "UTF-8")
+    val conn = URL("https://codeload.github.com/${repo.fullName}/zip/refs/heads/$branch")
+        .openConnection() as HttpURLConnection
+    conn.connectTimeout = 15_000
+    conn.readTimeout = 60_000
+    val count = ZipInputStream(BufferedInputStream(conn.inputStream)).use { zip ->
+        var imported = 0
+        var entry = zip.nextEntry
+        while (entry != null) {
+            if (!entry.isDirectory && !entry.name.contains("..")) {
+                val relative = entry.name.substringAfter('/', entry.name)
+                if (relative.isNotBlank()) {
+                    store.importFile(relative, zip.readBytes().toString(Charsets.UTF_8))
+                    imported++
+                }
+            }
+            zip.closeEntry()
+            entry = zip.nextEntry
+        }
+        imported
+    }
+    conn.disconnect()
+    return "Cloned ${repo.fullName} (${repo.defaultBranch})\n$count files imported."
+}
+
+private val languageExtensions = linkedMapOf(
+    "Python" to ".py", "JavaScript" to ".js", "TypeScript" to ".ts", "Kotlin" to ".kt",
+    "Java" to ".java", "C" to ".c", "C++" to ".cpp", "C#" to ".cs", "Go" to ".go",
+    "Rust" to ".rs", "Ruby" to ".rb", "PHP" to ".php", "Swift" to ".swift",
+    "Dart" to ".dart", "Lua" to ".lua", "R" to ".r", "Scala" to ".scala",
+    "Groovy" to ".groovy", "Perl" to ".pl", "Haskell" to ".hs", "Elixir" to ".ex",
+    "HTML" to ".html", "CSS" to ".css", "SCSS" to ".scss", "XML" to ".xml",
+    "JSON" to ".json", "YAML" to ".yaml", "TOML" to ".toml", "Markdown" to ".md",
+    "SQL" to ".sql", "GraphQL" to ".graphql", "Shell" to ".sh", "PowerShell" to ".ps1",
+    "Batch" to ".bat", "Makefile" to ".mk", "Dockerfile" to ".dockerfile",
+    "Text" to ".txt"
+)
+
+private fun starterContent(type: String) = when (type) {
+    "Kotlin" -> "fun main() {\n    println(\"Hello, World!\")\n}\n"
+    "Java" -> "public class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello, World!\");\n    }\n}\n"
+    "Python" -> "def main():\n    print(\"Hello, World!\")\n\nif __name__ == \"__main__\":\n    main()\n"
+    "JavaScript" -> "function main() {\n    console.log(\"Hello, World!\");\n}\n\nmain();\n"
+    "TypeScript" -> "function main(): void {\n    console.log(\"Hello, World!\");\n}\n\nmain();\n"
+    "HTML" -> "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <title>Document</title>\n</head>\n<body>\n    <h1>Hello, World!</h1>\n</body>\n</html>\n"
+    "CSS" -> "body {\n    font-family: sans-serif;\n    margin: 0;\n    padding: 16px;\n}\n"
+    "Go" -> "package main\n\nimport \"fmt\"\n\nfunc main() {\n    fmt.Println(\"Hello, World!\")\n}\n"
+    "Rust" -> "fn main() {\n    println!(\"Hello, World!\");\n}\n"
+    "C" -> "#include <stdio.h>\n\nint main() {\n    printf(\"Hello, World!\\n\");\n    return 0;\n}\n"
+    "C++" -> "#include <iostream>\n\nint main() {\n    std::cout << \"Hello, World!\" << std::endl;\n    return 0;\n}\n"
+    "Shell" -> "#!/bin/sh\necho \"Hello, World!\"\n"
+    "SQL" -> "-- Sample query\nSELECT 'Hello, World!' AS greeting;\n"
+    "JSON" -> "{\n    \"name\": \"example\",\n    \"version\": \"1.0.0\"\n}\n"
+    "YAML" -> "name: example\nversion: \"1.0.0\"\n"
+    "Markdown" -> "# Hello, World!\n\nThis is a Markdown document.\n"
+    else -> ""
+}
