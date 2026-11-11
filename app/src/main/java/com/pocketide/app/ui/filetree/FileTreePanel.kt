@@ -28,6 +28,7 @@ fun FileTreePanel(
     onFileOpen: (WorkspaceFile) -> Unit,
     onNewFile: (Uri?) -> Unit,
     onNewFolder: (Uri?) -> Unit,
+    onFileRenamed: (Uri, Uri, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val rootFiles = viewModel.rootFiles
@@ -153,7 +154,15 @@ fun FileTreePanel(
             confirmButton = {
                 Button(onClick = {
                     if (newName.isNotBlank() && newName != target.name) {
-                        viewModel.renameFile(target.uri, newName)
+                        val finalName = if (!newName.contains('.') && target.name.contains('.')) {
+                            val origExt = target.name.substringAfterLast('.', "")
+                            "$newName.$origExt"
+                        } else {
+                            newName
+                        }
+                        viewModel.renameFile(target.uri, finalName) { newUri ->
+                            onFileRenamed(target.uri, newUri, finalName)
+                        }
                     }
                     renameTarget = null
                 }) { Text("Rename") }

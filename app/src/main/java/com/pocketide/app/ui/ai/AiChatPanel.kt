@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -22,14 +25,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pocketide.app.data.ai.ChatMessage
 import com.pocketide.app.viewmodel.AiViewModel
+import com.pocketide.app.viewmodel.SettingsViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiChatPanel(
     viewModel: AiViewModel,
+    settingsVm: SettingsViewModel,
     onPushToEditor: (String) -> Unit,
     onInsertAtCursor: (String) -> Unit,
     onOpenEditor: () -> Unit = {},
@@ -40,7 +49,9 @@ fun AiChatPanel(
     val isLoading = viewModel.isLoading
     val error = viewModel.error
     var prompt by remember { mutableStateOf("") }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val aiProviderPreset by settingsVm.aiProviderPresetState
 
     LaunchedEffect(messages.size, streaming) {
         val count = messages.size + (if (streaming.isNotEmpty()) 1 else 0)
@@ -50,28 +61,28 @@ fun AiChatPanel(
     Column(modifier.background(MaterialTheme.colorScheme.background)) {
         // Chat header
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.SmartToy, null, tint = MaterialTheme.colorScheme.primary)
+            Icon(Icons.Default.SmartToy, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
             Text("AI Assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Surface(
-                color = Color(0xFF1B5E20),
+                color = if (aiProviderPreset == "free") Color(0xFF1B5E20) else MaterialTheme.colorScheme.primaryContainer,
                 shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.padding(end = 4.dp)
             ) {
                 Text(
-                    "Free Tier",
-                    color = Color.White,
-                    fontSize = 11.sp,
+                    aiProviderPreset.uppercase(),
+                    color = if (aiProviderPreset == "free") Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 4.dp)
+                modifier = Modifier.padding(end = 2.dp)
             ) {
                 Text(
                     "Auto-Push",
@@ -86,8 +97,17 @@ fun AiChatPanel(
                     modifier = Modifier.scale(0.7f)
                 )
             }
-            IconButton(onClick = { viewModel.clearHistory() }) {
-                Icon(Icons.Default.DeleteSweep, "Clear history")
+            IconButton(
+                onClick = { showSettingsDialog = true },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(Icons.Default.Tune, "AI Settings", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { viewModel.clearHistory() },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(Icons.Default.DeleteSweep, "Clear history", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
             }
         }
         HorizontalDivider()
@@ -281,6 +301,189 @@ fun AiChatPanel(
             }
         }
     }
+
+    if (showSettingsDialog) {
+        AiSettingsDialog(
+            settingsVm = settingsVm,
+            aiVm = viewModel,
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AiSettingsDialog(
+    settingsVm: SettingsViewModel,
+    aiVm: AiViewModel,
+    onDismiss: () -> Unit
+) {
+    val aiProviderPreset by settingsVm.aiProviderPresetState
+    val aiModel by settingsVm.aiModelState
+    val aiBaseUrl by settingsVm.aiBaseUrlState
+    var apiKeyInput by remember { mutableStateOf(aiVm.apiKey) }
+    var apiKeyVisible by remember { mutableStateOf(false) }
+    var keySaved by remember { mutableStateOf(false) }
+    var presetExpanded by remember { mutableStateOf(false) }
+
+    val presets = listOf(
+        "free" to "Free AI (Preloaded)",
+        "gemini" to "Google Gemini (Free Tier)",
+        "groq" to "Groq (Free Tier)",
+        "openrouter" to "OpenRouter (Free Models)",
+        "openai" to "OpenAI",
+        "anthropic" to "Anthropic",
+        "ollama" to "Ollama (Local)",
+        "custom" to "Custom Provider"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("AI Provider & Settings", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val currentLabel = presets.firstOrNull { it.first == aiProviderPreset }?.second ?: aiProviderPreset
+                ExposedDropdownMenuBox(
+                    expanded = presetExpanded,
+                    onExpandedChange = { presetExpanded = !presetExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = currentLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Provider preset") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(presetExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = presetExpanded,
+                        onDismissRequest = { presetExpanded = false }
+                    ) {
+                        presets.forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    settingsVm.setAiProviderPreset(key)
+                                    presetExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (aiProviderPreset == "free") {
+                    Surface(
+                        color = Color(0xFF1B3B1E),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF81C784), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Preloaded Free Tier AI is active. No API key needed.",
+                                color = Color(0xFFA5D6A7),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it; keySaved = false },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                                Icon(if (apiKeyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (keySaved) {
+                            Text("✓ Saved to secure keystore", color = Color(0xFF81C784), fontSize = 12.sp)
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+                        Button(
+                            onClick = {
+                                aiVm.setApiKey(apiKeyInput)
+                                keySaved = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Default.Save, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save Key", fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = aiModel,
+                    onValueChange = { settingsVm.setAiModel(it) },
+                    label = { Text("Model Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                OutlinedTextField(
+                    value = aiBaseUrl,
+                    onValueChange = { settingsVm.setAiBaseUrl(it) },
+                    label = { Text("Base URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Auto-Push to Editor", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Directly overwrite file on code response", fontSize = 11.sp, color = Color.Gray)
+                    }
+                    Switch(
+                        checked = aiVm.autoPushToEditor,
+                        onCheckedChange = { aiVm.autoPushToEditor = it }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text("Apply & Close")
+            }
+        }
+    )
 }
 
 @Composable

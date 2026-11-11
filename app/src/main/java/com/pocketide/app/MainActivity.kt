@@ -3,11 +3,16 @@
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -18,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
@@ -337,196 +343,260 @@ class MainActivity : ComponentActivity() {
 
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(when (screen) {
-                            Screen.HOME -> "Pocket IDE"
-                            Screen.EDITOR -> store.workspaceName()
-                            Screen.AI -> "AI Assistant"
-                            Screen.SETTINGS -> "Settings"
-                            Screen.TERMINAL -> "Terminal"
-                            Screen.PREVIEW -> "Preview"
-                        })
-                    },
-                    navigationIcon = {
-                        if (screen != Screen.HOME) {
-                            IconButton({
-                                screen = if (screen == Screen.TERMINAL || screen == Screen.PREVIEW) Screen.EDITOR else Screen.HOME
-                            }) {
-                                Icon(Icons.Default.ArrowBack, "Back")
-                            }
-                        }
-                    },
-                    actions = {
-                        if (screen == Screen.EDITOR) {
-                            if (!isExpanded) {
-                                IconButton({ showFileTree = !showFileTree }) {
-                                    Icon(
-                                        if (showFileTree) Icons.Default.Code else Icons.Default.Folder,
-                                        "Toggle panel"
-                                    )
+                if (screen != Screen.EDITOR) {
+                    TopAppBar(
+                        title = {
+                            Text(when (screen) {
+                                Screen.HOME -> "Pocket IDE"
+                                Screen.AI -> "AI Assistant"
+                                Screen.SETTINGS -> "Settings"
+                                Screen.TERMINAL -> "Terminal"
+                                Screen.PREVIEW -> "Preview"
+                                else -> "Pocket IDE"
+                            })
+                        },
+                        navigationIcon = {
+                            if (screen != Screen.HOME) {
+                                IconButton({
+                                    screen = if (screen == Screen.TERMINAL || screen == Screen.PREVIEW) Screen.EDITOR else Screen.HOME
+                                }) {
+                                    Icon(Icons.Default.ArrowBack, "Back")
                                 }
                             }
-                            IconButton(onClick = ::runActiveFile) {
-                                Icon(Icons.Default.PlayArrow, "Run", tint = Color(0xFF4CAF50))
-                            }
-                            IconButton({ editorVm.saveActive() }) {
-                                Icon(Icons.Default.Save, "Save")
-                            }
-                            IconButton({ screen = Screen.AI }) {
-                                Icon(Icons.Default.SmartToy, "AI")
-                            }
-                            IconButton({ dialog = "menu" }) {
-                                Icon(Icons.Default.MoreVert, "More")
-                            }
-                        } else if (screen == Screen.TERMINAL) {
-                            if (isExecuting) {
-                                IconButton(onClick = ::onStopExecution) {
-                                    Icon(Icons.Default.Stop, "Stop", tint = Color(0xFFFF5252))
-                                }
-                            } else {
-                                IconButton(onClick = { runActiveFile() }) {
-                                    Icon(Icons.Default.Refresh, "Rerun", tint = Color.White)
+                        },
+                        actions = {
+                            if (screen == Screen.TERMINAL) {
+                                if (isExecuting) {
+                                    IconButton(onClick = ::onStopExecution) {
+                                        Icon(Icons.Default.Stop, "Stop", tint = Color(0xFFFF5252))
+                                    }
+                                } else {
+                                    IconButton(onClick = { runActiveFile() }) {
+                                        Icon(Icons.Default.Refresh, "Rerun", tint = Color.White)
+                                    }
                                 }
                             }
                         }
-                    }
-                )
+                    )
+                }
             }
         ) { padding ->
-            when (screen) {
-                Screen.HOME -> HomeScreen(
-                    onNewFile = { screen = Screen.EDITOR; dialog = "new_file" },
-                    onOpenFolder = { folderPicker.launch(null) },
-                    onOpenAi = { screen = Screen.AI },
-                    onSettings = { screen = Screen.SETTINGS },
-                    modifier = Modifier.padding(padding)
-                )
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)))
+                        .togetherWith(fadeOut(animationSpec = tween(180)))
+                },
+                label = "ScreenTransition",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (screen != Screen.EDITOR) Modifier.padding(padding) else Modifier)
+            ) { currentScreen ->
+                when (currentScreen) {
+                    Screen.HOME -> HomeScreen(
+                        onNewFile = { screen = Screen.EDITOR; dialog = "new_file" },
+                        onOpenFolder = { folderPicker.launch(null) },
+                        onReturnToWorkspace = { screen = Screen.EDITOR },
+                        hasWorkspace = store.hasWorkspace(),
+                        workspaceName = store.workspaceName(),
+                        onOpenAi = { screen = Screen.AI },
+                        onSettings = { screen = Screen.SETTINGS },
+                        modifier = Modifier.fillMaxSize()
+                    )
 
-                Screen.EDITOR -> {
-                    if (isExpanded) {
-                        Row(Modifier.fillMaxSize().padding(padding)) {
-                            FileTreePanel(
-                                viewModel = fileTreeVm,
-                                workspaceName = store.workspaceName(),
-                                onFileOpen = ::openFile,
-                                onNewFile = { parent -> newFileParent = parent; dialog = "new_file" },
-                                onNewFolder = { parent -> newFolderParent = parent; dialog = "new_folder" },
-                                modifier = Modifier.width(240.dp).fillMaxHeight()
-                            )
-                            VerticalDivider()
+                    Screen.EDITOR -> {
+                        Box(Modifier.fillMaxSize().statusBarsPadding()) {
                             EditorScreen(
                                 viewModel = editorVm,
                                 fontSize = fontSize,
                                 softWrap = softWrap,
-                                onOpenExplorer = {},
+                                onOpenExplorer = { showFileTree = true },
+                                onQuickOpen = { dialog = "quick_open" },
                                 onOpenAi = { screen = Screen.AI },
                                 onOpenSettings = { screen = Screen.SETTINGS },
+                                onOpenMenu = { dialog = "menu" },
                                 onRun = ::runActiveFile,
                                 onAiPromptPush = { prompt -> aiVm.send(prompt) },
-                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                modifier = Modifier.fillMaxSize()
                             )
-                        }
-                    } else {
-                        Box(Modifier.fillMaxSize().padding(padding)) {
-                            if (showFileTree) {
-                                FileTreePanel(
-                                    viewModel = fileTreeVm,
-                                    workspaceName = store.workspaceName(),
-                                    onFileOpen = { file -> openFile(file); showFileTree = false },
-                                    onNewFile = { parent -> newFileParent = parent; dialog = "new_file" },
-                                    onNewFolder = { parent -> newFolderParent = parent; dialog = "new_folder" },
-                                    modifier = Modifier.fillMaxSize()
+
+                            // Smooth scrim transition
+                            AnimatedVisibility(
+                                visible = showFileTree,
+                                enter = fadeIn(animationSpec = tween(durationMillis = 240)),
+                                exit = fadeOut(animationSpec = tween(durationMillis = 180))
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.55f))
+                                        .clickable { showFileTree = false }
                                 )
-                            } else {
-                                EditorScreen(
-                                    viewModel = editorVm,
-                                    fontSize = fontSize,
-                                    softWrap = softWrap,
-                                    onOpenExplorer = { showFileTree = true },
-                                    onOpenAi = { screen = Screen.AI },
-                                    onOpenSettings = { screen = Screen.SETTINGS },
-                                    onRun = ::runActiveFile,
-                                    onAiPromptPush = { prompt -> aiVm.send(prompt) },
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            }
+
+                            // Smooth slide-over sidebar window
+                            AnimatedVisibility(
+                                visible = showFileTree,
+                                enter = slideInHorizontally(
+                                    initialOffsetX = { -it },
+                                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                                ) + fadeIn(animationSpec = tween(180)),
+                                exit = slideOutHorizontally(
+                                    targetOffsetX = { -it },
+                                    animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
+                                ) + fadeOut(animationSpec = tween(160))
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .width(280.dp)
+                                        .fillMaxHeight(),
+                                    color = Color(0xFF252526),
+                                    tonalElevation = 8.dp,
+                                    shadowElevation = 16.dp
+                                ) {
+                                    Column(Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color(0xFF1E1E1E))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                Icons.Default.FolderOpen,
+                                                null,
+                                                tint = Color(0xFF4CAF50),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                store.workspaceName(),
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { showFileTree = false },
+                                                modifier = Modifier.size(24.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    "Close sidebar",
+                                                    tint = Color.LightGray,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(color = Color(0xFF333333))
+                                        FileTreePanel(
+                                            viewModel = fileTreeVm,
+                                            workspaceName = store.workspaceName(),
+                                            onFileOpen = { file ->
+                                                openFile(file)
+                                                showFileTree = false
+                                            },
+                                            onNewFile = { parent ->
+                                                newFileParent = parent
+                                                dialog = "new_file"
+                                                showFileTree = false
+                                            },
+                                            onNewFolder = { parent ->
+                                                newFolderParent = parent
+                                                dialog = "new_folder"
+                                                showFileTree = false
+                                            },
+                                            onFileRenamed = { oldUri, newUri, newName ->
+                                                editorVm.onFileRenamed(oldUri, newUri, newName)
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                Screen.AI -> {
-                    AiChatPanel(
-                        viewModel = aiVm,
-                        onPushToEditor = { code ->
-                            val tab = editorVm.activeTab
-                            if (tab != null) {
-                                editorVm.replaceActiveText(code)
-                                scope.launch(Dispatchers.IO) {
-                                    store.write(tab.uri, code)
+                    Screen.AI -> {
+                        AiChatPanel(
+                            viewModel = aiVm,
+                            settingsVm = settingsVm,
+                            onPushToEditor = { code ->
+                                val tab = editorVm.activeTab
+                                if (tab != null) {
+                                    editorVm.replaceActiveText(code)
+                                    scope.launch(Dispatchers.IO) {
+                                        store.write(tab.uri, code)
+                                    }
+                                    android.widget.Toast.makeText(
+                                        this@MainActivity,
+                                        "✓ Overwrote ${tab.name} with clean code",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    screen = Screen.EDITOR
                                 }
-                                android.widget.Toast.makeText(
-                                    this@MainActivity,
-                                    "✓ Code pushed directly to ${tab.name}",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                                screen = Screen.EDITOR
-                            }
-                        },
-                        onInsertAtCursor = { code ->
-                            val tab = editorVm.activeTab
-                            if (tab != null) {
-                                editorVm.insertAtActiveCursor(code)
-                                scope.launch(Dispatchers.IO) {
-                                    store.write(tab.uri, tab.text)
+                            },
+                            onInsertAtCursor = { code ->
+                                val tab = editorVm.activeTab
+                                if (tab != null) {
+                                    editorVm.insertAtActiveCursor(code)
+                                    scope.launch(Dispatchers.IO) {
+                                        store.write(tab.uri, tab.text)
+                                    }
+                                    android.widget.Toast.makeText(
+                                        this@MainActivity,
+                                        "✓ Inserted code into ${tab.name}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    screen = Screen.EDITOR
                                 }
-                                android.widget.Toast.makeText(
-                                    this@MainActivity,
-                                    "✓ Inserted code into ${tab.name}",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                                screen = Screen.EDITOR
-                            }
-                        },
-                        onOpenEditor = { screen = Screen.EDITOR },
-                        modifier = Modifier.fillMaxSize().padding(padding)
-                    )
-                }
+                            },
+                            onOpenEditor = { screen = Screen.EDITOR },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-                Screen.SETTINGS -> {
-                    SettingsScreen(
-                        settingsVm = settingsVm,
-                        aiVm = aiVm,
-                        onRevokeFolder = {
-                            store.clearWorkspaceAccess()
-                            fileTreeVm.refresh()
-                            screen = Screen.HOME
-                        },
-                        modifier = Modifier.fillMaxSize().padding(padding)
-                    )
-                }
+                    Screen.SETTINGS -> {
+                        SettingsScreen(
+                            settingsVm = settingsVm,
+                            aiVm = aiVm,
+                            onRevokeFolder = {
+                                store.clearWorkspaceAccess()
+                                fileTreeVm.refresh()
+                                screen = Screen.HOME
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-                Screen.TERMINAL -> {
-                    TerminalScreen(
-                        result = executionResult,
-                        isRunning = isExecuting,
-                        isWaitingForInput = isWaitingForInput,
-                        inputPrompt = inputPrompt,
-                        onRerun = { runActiveFile() },
-                        onStop = ::onStopExecution,
-                        onSendInput = ::handleSendInput,
-                        onClose = { screen = Screen.EDITOR },
-                        modifier = Modifier.padding(padding)
-                    )
-                }
+                    Screen.TERMINAL -> {
+                        TerminalScreen(
+                            result = executionResult,
+                            isRunning = isExecuting,
+                            isWaitingForInput = isWaitingForInput,
+                            inputPrompt = inputPrompt,
+                            onRerun = { runActiveFile() },
+                            onStop = ::onStopExecution,
+                            onSendInput = ::handleSendInput,
+                            onClear = {
+                                liveOutput = ""
+                                liveError = ""
+                                executionResult = ExecutionResult(title = executionResult.title, output = "", error = "")
+                            },
+                            onClose = { screen = Screen.EDITOR },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-                Screen.PREVIEW -> {
-                    HtmlPreviewScreen(
-                        html = executionResult.htmlContent,
-                        fileName = editorVm.activeTab?.name ?: "Preview",
-                        onClose = { screen = Screen.EDITOR },
-                        modifier = Modifier.padding(padding)
-                    )
+                    Screen.PREVIEW -> {
+                        HtmlPreviewScreen(
+                            html = executionResult.htmlContent,
+                            fileName = editorVm.activeTab?.name ?: "Preview",
+                            onClose = { screen = Screen.EDITOR },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }

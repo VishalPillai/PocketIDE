@@ -76,11 +76,17 @@ class FileTreeViewModel(private val store: WorkspaceStore) : ViewModel() {
         }
     }
 
-    fun renameFile(uri: Uri, newName: String) {
+    fun renameFile(uri: Uri, newName: String, onRenamed: (Uri) -> Unit = {}) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val newUri = withContext(Dispatchers.IO) {
                 runCatching { store.renameFile(uri, newName) }
                     .onFailure { error = it.message }
+                    .getOrNull()
+            }
+            if (newUri != null) {
+                withContext(Dispatchers.Main) {
+                    onRenamed(newUri)
+                }
             }
             refresh()
         }

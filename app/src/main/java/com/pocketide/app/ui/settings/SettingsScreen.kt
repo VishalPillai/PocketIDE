@@ -21,6 +21,7 @@ import com.pocketide.app.viewmodel.SettingsViewModel
 
 private val PROVIDER_PRESETS = listOf(
     "free" to "Free AI (Preloaded)",
+    "github" to "GitHub Copilot (GitHub Models)",
     "gemini" to "Google Gemini (Free Tier)",
     "groq" to "Groq (Free Tier)",
     "openrouter" to "OpenRouter (Free Models)",
@@ -28,6 +29,14 @@ private val PROVIDER_PRESETS = listOf(
     "anthropic" to "Anthropic",
     "ollama" to "Ollama (Local)",
     "custom" to "Custom"
+)
+
+private val THEME_PRESETS = listOf(
+    "darcula" to "VS Code Dark (Darcula)",
+    "github" to "VS Code Light (GitHub)",
+    "vs2019" to "Visual Studio 2019 Dark",
+    "eclipse" to "Eclipse Light",
+    "notepadxx" to "Notepad++ Classic"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,6 +48,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val darkTheme by settingsVm.darkThemeState
+    val themePreset by settingsVm.themePresetState
+    val sidebarPosition by settingsVm.sidebarPositionState
+    val symbolBarMode by settingsVm.symbolBarModeState
+    val showStatusBar by settingsVm.showStatusBarState
     val fontSize by settingsVm.fontSizeState
     val softWrap by settingsVm.softWrapState
     val tabWidth by settingsVm.tabWidthState
@@ -53,18 +66,91 @@ fun SettingsScreen(
     var apiKeyVisible by remember { mutableStateOf(false) }
     var apiKeySaved by remember { mutableStateOf(false) }
     var presetExpanded by remember { mutableStateOf(false) }
+    var themeExpanded by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         contentPadding = PaddingValues(vertical = 16.dp)
     ) {
-        item { Text("Editor", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp)) }
+        item { Text("Theme & Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp)) }
 
         item {
-            SettingRow("Dark theme") {
-                Switch(checked = darkTheme, onCheckedChange = { settingsVm.setDarkTheme(it) })
+            val currentThemeLabel = THEME_PRESETS.firstOrNull { it.first == themePreset }?.second ?: themePreset
+            ExposedDropdownMenuBox(expanded = themeExpanded, onExpandedChange = { themeExpanded = !themeExpanded }) {
+                OutlinedTextField(
+                    value = currentThemeLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Color Theme") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(themeExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+                ExposedDropdownMenu(expanded = themeExpanded, onDismissRequest = { themeExpanded = false }) {
+                    THEME_PRESETS.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { settingsVm.setThemePreset(key); themeExpanded = false }
+                        )
+                    }
+                }
             }
+        }
+
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Layout & Interface", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+        }
+
+        item {
+            SettingRow("Sidebar position") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = sidebarPosition == "left",
+                        onClick = { settingsVm.setSidebarPosition("left") },
+                        label = { Text("Left") }
+                    )
+                    FilterChip(
+                        selected = sidebarPosition == "right",
+                        onClick = { settingsVm.setSidebarPosition("right") },
+                        label = { Text("Right") }
+                    )
+                }
+            }
+        }
+
+        item {
+            SettingRow("Status bar") {
+                Switch(checked = showStatusBar, onCheckedChange = { settingsVm.setShowStatusBar(it) })
+            }
+        }
+
+        item {
+            SettingRow("Symbol bar") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = symbolBarMode == "keyboard",
+                        onClick = { settingsVm.setSymbolBarMode("keyboard") },
+                        label = { Text("When typing", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = symbolBarMode == "always",
+                        onClick = { settingsVm.setSymbolBarMode("always") },
+                        label = { Text("Always", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = symbolBarMode == "hidden",
+                        onClick = { settingsVm.setSymbolBarMode("hidden") },
+                        label = { Text("Off", fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
+
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Editor", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
         }
 
         item {
@@ -138,6 +224,23 @@ fun SettingsScreen(
                         Text(
                             "Preloaded Free AI is active. No API key or account required.",
                             color = Color(0xFFA5D6A7),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        } else if (aiProviderPreset == "github") {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "GitHub Copilot Models: Uses GitHub Models API (gpt-4o-mini). Enter your GitHub Personal Access Token (PAT) below as API Key. Free for all GitHub users.",
                             fontSize = 12.sp
                         )
                     }

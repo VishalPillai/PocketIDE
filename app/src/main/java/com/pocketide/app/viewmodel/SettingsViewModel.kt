@@ -12,6 +12,10 @@ import com.pocketide.app.data.settings.SettingsStore
 class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
 
     val darkThemeState: MutableState<Boolean> = mutableStateOf(store.darkTheme)
+    val themePresetState: MutableState<String> = mutableStateOf(store.themePreset)
+    val sidebarPositionState: MutableState<String> = mutableStateOf(store.sidebarPosition)
+    val symbolBarModeState: MutableState<String> = mutableStateOf(store.symbolBarMode)
+    val showStatusBarState: MutableState<Boolean> = mutableStateOf(store.showStatusBar)
     val fontSizeState: MutableFloatState = mutableFloatStateOf(store.fontSize)
     val softWrapState: MutableState<Boolean> = mutableStateOf(store.softWrap)
     val tabWidthState: MutableIntState = mutableIntStateOf(store.tabWidth)
@@ -23,6 +27,18 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
     val aiCustomResponsePathState: MutableState<String> = mutableStateOf(store.aiCustomResponsePath)
 
     fun setDarkTheme(v: Boolean) { darkThemeState.value = v; store.darkTheme = v }
+    fun setThemePreset(v: String) {
+        themePresetState.value = v
+        store.themePreset = v
+        val isDark = when (v) {
+            "github", "eclipse" -> false
+            else -> true
+        }
+        setDarkTheme(isDark)
+    }
+    fun setSidebarPosition(v: String) { sidebarPositionState.value = v; store.sidebarPosition = v }
+    fun setSymbolBarMode(v: String) { symbolBarModeState.value = v; store.symbolBarMode = v }
+    fun setShowStatusBar(v: Boolean) { showStatusBarState.value = v; store.showStatusBar = v }
     fun setFontSize(v: Float) { fontSizeState.floatValue = v; store.fontSize = v }
     fun setSoftWrap(v: Boolean) { softWrapState.value = v; store.softWrap = v }
     fun setTabWidth(v: Int) { tabWidthState.intValue = v; store.tabWidth = v }
@@ -38,6 +54,11 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
                 setAiBaseUrl("https://text.pollinations.ai")
                 setAiRequestPath("/")
                 setAiModel("openai")
+            }
+            "github" -> {
+                setAiBaseUrl("https://models.inference.ai.azure.com")
+                setAiRequestPath("/chat/completions")
+                setAiModel("gpt-4o-mini")
             }
             "groq" -> {
                 setAiBaseUrl("https://api.groq.com/openai")

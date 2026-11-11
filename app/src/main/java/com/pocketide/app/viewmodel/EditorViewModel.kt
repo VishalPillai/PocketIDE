@@ -29,7 +29,7 @@ class EditorViewModel(private val store: WorkspaceStore) : ViewModel() {
     var activeIndex by mutableIntStateOf(0)
         private set
 
-    val activeTab: EditorTab? get() = tabs.getOrNull(activeIndex)
+    val activeTab: EditorTab? get() = tabs.getOrNull(activeIndex) ?: tabs.firstOrNull()
 
     private var autosaveJob: Job? = null
 
@@ -97,6 +97,15 @@ class EditorViewModel(private val store: WorkspaceStore) : ViewModel() {
         }
         onTextChanged(idx, newText)
         saveActive()
+    }
+
+    fun onFileRenamed(oldUri: Uri, newUri: Uri, newName: String) {
+        val list = tabs.toMutableList()
+        val index = list.indexOfFirst { it.uri == oldUri }
+        if (index >= 0) {
+            list[index] = list[index].copy(uri = newUri, name = newName)
+            tabs = list
+        }
     }
 
     fun saveActive() {

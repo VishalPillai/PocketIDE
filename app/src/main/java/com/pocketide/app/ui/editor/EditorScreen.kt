@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -13,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -85,22 +87,31 @@ fun SoraEditorView(
     tabIndex: Int,
     fontSize: Float,
     softWrap: Boolean,
+    themePreset: String = "darcula",
     viewModel: EditorViewModel,
+    onEditorReady: (CodeEditor) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     AndroidView(
         factory = { ctx ->
             CodeEditor(ctx).apply {
+                onEditorReady(this)
                 setTextSize(fontSize)
                 isWordwrap = softWrap
-                getComponent(EditorAutoCompletion::class.java).isEnabled = true
+                props.autoCompletionOnComposing = true
+                val completion = getComponent(EditorAutoCompletion::class.java).apply {
+                    isEnabled = true
+                }
                 ensureTextMateRegistry(AssetsFileResolver(ctx.assets))
-                applyThemeScheme()
+                applyThemeScheme(themePreset)
                 var isSettingInitialText = true
                 subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
                     val isProgrammatic = (tag as? Boolean) == true
                     if (!isSettingInitialText && !isProgrammatic) {
                         viewModel.onTextChanged(tabIndex, text.toString())
+                        post {
+                            runCatching { completion.requireCompletion() }
+                        }
                     }
                 }
                 subscribeEvent(SelectionChangeEvent::class.java) { e, _ ->
@@ -112,6 +123,8 @@ fun SoraEditorView(
             }
         },
         update = { editor ->
+            onEditorReady(editor)
+            editor.applyThemeScheme(themePreset)
             val sd = editor.context.resources.displayMetrics.scaledDensity
             if (kotlin.math.abs(editor.textSizePx - fontSize * sd) > 0.5f) {
                 editor.setTextSize(fontSize)
@@ -127,9 +140,15 @@ fun SoraEditorView(
     )
 }
 
-private fun CodeEditor.applyThemeScheme() {
+private fun CodeEditor.applyThemeScheme(themePreset: String = "darcula") {
     runCatching {
-        colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+        when (themePreset) {
+            "github", "light" -> colorScheme = io.github.rosemoe.sora.widget.schemes.SchemeGitHub()
+            "eclipse" -> colorScheme = io.github.rosemoe.sora.widget.schemes.SchemeEclipse()
+            "vs2019" -> colorScheme = io.github.rosemoe.sora.widget.schemes.SchemeVS2019()
+            "notepadxx" -> colorScheme = io.github.rosemoe.sora.widget.schemes.SchemeNotepadXX()
+            else -> colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance())
+        }
     }
 }
 
@@ -138,7 +157,15 @@ private fun CodeEditor.applyLanguageForFile(fileName: String) {
     val langName = LANGUAGE_GRAMMAR[ext]
     if (langName != null) {
         runCatching {
-            setEditorLanguage(TextMateLanguage.create(langName, true))
+            val language = TextMateLanguage.create(langName, true).apply {
+                isAutoCompleteEnabled = true
+                val keywords = getLanguageKeywords(ext)
+                if (keywords.isNotEmpty()) {
+                    setCompleterKeywords(keywords.toTypedArray())
+                    runCatching { autoCompleter?.setKeywords(keywords.toTypedArray(), true) }
+                }
+            }
+            setEditorLanguage(language)
         }.onFailure { setEditorLanguage(EmptyLanguage()) }
     } else {
         setEditorLanguage(EmptyLanguage())
@@ -152,8 +179,10 @@ fun EditorScreen(
     fontSize: Float,
     softWrap: Boolean,
     onOpenExplorer: () -> Unit,
+    onQuickOpen: () -> Unit = {},
     onOpenAi: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenMenu: () -> Unit = {},
     onRun: () -> Unit = {},
     onAiPromptPush: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -161,33 +190,140 @@ fun EditorScreen(
     val tabs = viewModel.tabs
     val activeIndex = viewModel.activeIndex
     val activeTab = viewModel.activeTab
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var activeEditor by remember { mutableStateOf<CodeEditor?>(null) }
     var showFindReplace by remember { mutableStateOf(false) }
     var showAiPromptDialog by remember { mutableStateOf(false) }
 
-    Column(modifier.background(Color(0xFF1E1E1E))) {
-        if (tabs.isNotEmpty()) {
+    fun formatActiveDocument() {
+        val tab = activeTab ?: return
+        val ext = tab.name.substringAfterLast('.', "").lowercase()
+        if (ext == "json") {
+            try {
+                val formatted = if (tab.text.trim().startsWith("[")) org.json.JSONArray(tab.text).toString(2)
+                else org.json.JSONObject(tab.text).toString(2)
+                viewModel.replaceActiveText(formatted)
+                android.widget.Toast.makeText(context, "✓ Formatted JSON", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            } catch (_: Exception) {}
+        }
+        if (activeEditor?.formatCodeAsync() == true) {
+            android.widget.Toast.makeText(context, "✓ Formatted code", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val formatted = autoIndentCode(tab.text, ext)
+        viewModel.replaceActiveText(formatted)
+        android.widget.Toast.makeText(context, "✓ Formatted code", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF1E1E1E))
+            .imePadding()
+    ) {
+        // Slim Unified Editor Header (Only 40dp total!)
+        Surface(
+            color = Color(0xFF252526),
+            modifier = Modifier.fillMaxWidth().height(40.dp)
+        ) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(36.dp)
-                    .background(Color(0xFF252526))
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEachIndexed { i, tab ->
-                    EditorTabItem(
-                        name = tab.name,
-                        dirty = tab.dirty,
-                        selected = i == activeIndex,
-                        onClick = { viewModel.selectTab(i) },
-                        onClose = { viewModel.closeTab(i) }
+                // 1. Sidebar Toggle Menu Button (☰)
+                IconButton(
+                    onClick = onOpenExplorer,
+                    modifier = Modifier.size(36.dp).padding(start = 2.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Menu,
+                        contentDescription = "Explorer sidebar",
+                        tint = Color(0xFF4CAF50),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                // 2. Scrollable Tabs (taking majority width)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (tabs.isEmpty()) {
+                        Text(
+                            "No files open",
+                            color = Color.Gray,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    } else {
+                        tabs.forEachIndexed { i, tab ->
+                            EditorTabItem(
+                                name = tab.name,
+                                dirty = tab.dirty,
+                                selected = i == activeIndex,
+                                onClick = { viewModel.selectTab(i) },
+                                onClose = { viewModel.closeTab(i) }
+                            )
+                        }
+                    }
+                }
+
+                // 3. Action Buttons on Right
+                IconButton(
+                    onClick = onRun,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Run",
+                        tint = Color(0xFF4CAF50),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onQuickOpen,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = "Find File",
+                        tint = Color(0xFF81D4FA),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { showAiPromptDialog = true },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.Default.SmartToy,
+                        contentDescription = "AI Assistant",
+                        tint = Color(0xFFA5D6A7),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onOpenMenu,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.Default.MoreVert,
+                        contentDescription = "More",
+                        tint = Color.LightGray,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
+        HorizontalDivider(color = Color(0xFF1E1E1E))
 
-        if (activeTab != null) {
-            Box(Modifier.weight(1f)) {
+        // Main Code Editor Area (Full width, maximum vertical space!)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (activeTab != null) {
                 key(activeTab.uri) {
                     SoraEditorView(
                         tab = activeTab,
@@ -195,35 +331,111 @@ fun EditorScreen(
                         fontSize = fontSize,
                         softWrap = softWrap,
                         viewModel = viewModel,
+                        onEditorReady = { activeEditor = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-            }
-        } else {
-            Box(
-                Modifier.weight(1f).fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Default.Code, null,
-                        tint = Color(0xFF555555),
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text("No file open", color = Color(0xFF555555), fontSize = 16.sp)
-                    Text("Open a file from the Explorer", color = Color(0xFF444444), fontSize = 13.sp)
+            } else {
+                Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Default.Code, null,
+                            tint = Color(0xFF555555),
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text("No file open", color = Color(0xFF555555), fontSize = 15.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Tap ☰ on the top left to open your files", color = Color(0xFF444444), fontSize = 12.sp)
+                    }
                 }
             }
         }
 
-        EditorStatusBar(
-            tab = activeTab,
-            onRun = onRun,
-            onOpenAi = { showAiPromptDialog = true },
-            onFindReplace = { showFindReplace = true }
-        )
-    }
+            // Mobile Coding Quick Symbol Bar (language-specific)
+            if (activeTab != null) {
+                val symbols = remember(activeTab.name) { getLanguageSymbols(activeTab.name) }
+                Surface(
+                    color = Color(0xFF252526),
+                    modifier = Modifier.fillMaxWidth().height(36.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF1B3B1E),
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clickable {
+                                    activeEditor?.getComponent(EditorAutoCompletion::class.java)?.requireCompletion()
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "💡 Suggest",
+                                    color = Color(0xFFA5D6A7),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        symbols.forEach { (label, insertVal) ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF333333),
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .clickable {
+                                        val offset = when (insertVal) {
+                                            "{}", "()", "[]", "\"\"", "''", "f\"\"", "``", "<!--  -->", "\${}" -> insertVal.length / 2
+                                            else -> insertVal.length
+                                        }
+                                        if (activeEditor != null) {
+                                            activeEditor?.insertText(insertVal, offset)
+                                        } else {
+                                            viewModel.insertAtActiveCursor(insertVal)
+                                        }
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        label,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (label == "Tab" || label == "->" || label == "=>" || label == ":=") FontWeight.Bold else FontWeight.Normal,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = Color(0xFF1E1E1E))
+            }
+
+            EditorStatusBar(
+                tab = activeTab,
+                onRun = onRun,
+                onOpenAi = { showAiPromptDialog = true },
+                onFormat = ::formatActiveDocument,
+                onFindReplace = { showFindReplace = true }
+            )
+        }
 
     if (showFindReplace && activeTab != null) {
         FindReplaceDialog(
@@ -354,6 +566,7 @@ private fun EditorStatusBar(
     tab: EditorTab?,
     onRun: () -> Unit,
     onOpenAi: () -> Unit,
+    onFormat: () -> Unit,
     onFindReplace: () -> Unit
 ) {
     Row(
@@ -383,6 +596,14 @@ private fun EditorStatusBar(
                     )
                 }
                 Spacer(Modifier.width(2.dp))
+                IconButton(onClick = onFormat, modifier = Modifier.size(22.dp)) {
+                    Icon(
+                        Icons.Default.AutoFixHigh, "Format code",
+                        tint = Color(0xFFE1F5FE),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Spacer(Modifier.width(2.dp))
             }
             Text(tab?.name ?: "", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
@@ -403,6 +624,39 @@ private fun EditorStatusBar(
             }
         }
     }
+}
+
+private fun autoIndentCode(source: String, ext: String): String {
+    val lines = source.lines()
+    val result = StringBuilder()
+    var indentLevel = 0
+    val indentStr = "    "
+
+    for (rawLine in lines) {
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty()) {
+            result.appendLine()
+            continue
+        }
+
+        var closeBraces = 0
+        for (ch in trimmed) {
+            if (ch == '}' || ch == ']' || ch == ')') closeBraces++
+            else break
+        }
+        val currentIndent = (indentLevel - closeBraces).coerceAtLeast(0)
+
+        result.append(indentStr.repeat(currentIndent))
+        result.appendLine(trimmed)
+
+        val opens = trimmed.count { it == '{' || it == '[' }
+        val closes = trimmed.count { it == '}' || it == ']' }
+        val colonIndent = if (ext == "py" && trimmed.endsWith(':')) 1 else 0
+        val dedentColon = if (ext == "py" && (trimmed.startsWith("return") || trimmed.startsWith("pass") || trimmed.startsWith("break") || trimmed.startsWith("continue"))) -1 else 0
+
+        indentLevel = (indentLevel + opens - closes + colonIndent + dedentColon).coerceAtLeast(0)
+    }
+    return result.toString().trimEnd()
 }
 
 private fun languageLabel(fileName: String): String {
@@ -502,4 +756,397 @@ private fun FindReplaceDialog(initialText: String, onDismiss: () -> Unit) {
         confirmButton = { Button(onDismiss) { Text("Replace All") } },
         dismissButton = { TextButton(onDismiss) { Text("Close") } }
     )
+}
+
+private fun getLanguageSymbols(fileName: String): List<Pair<String, String>> {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "py" -> listOf(
+            "Tab" to "    ",
+            ":" to ":",
+            "(" to "()",
+            ")" to ")",
+            "[" to "[]",
+            "]" to "]",
+            "{" to "{}",
+            "}" to "}",
+            "=" to "=",
+            "==" to " == ",
+            "!=" to " != ",
+            "\"" to "\"\"",
+            "'" to "''",
+            "_" to "_",
+            "->" to " -> ",
+            "," to ", ",
+            "." to ".",
+            "+" to " + ",
+            "-" to " - ",
+            "*" to " * ",
+            "/" to " / ",
+            "%" to " % ",
+            "#" to "# ",
+            "f\"\"" to "f\"\"",
+            "in" to " in ",
+            "and" to " and ",
+            "or" to " or ",
+            "not" to " not "
+        )
+
+        "c", "cpp", "cc", "cxx" -> listOf(
+            "Tab" to "    ",
+            ";" to ";",
+            "{" to "{}",
+            "}" to "}",
+            "(" to "()",
+            ")" to ")",
+            "[" to "[]",
+            "]" to "]",
+            "->" to "->",
+            "::" to "::",
+            "*" to "*",
+            "&" to "&",
+            "#" to "#",
+            "<" to "<",
+            ">" to ">",
+            "=" to "=",
+            "==" to " == ",
+            "!=" to " != ",
+            "<=" to " <= ",
+            ">=" to " >= ",
+            "&&" to " && ",
+            "||" to " || ",
+            "!" to "!",
+            "+" to "+",
+            "-" to "-",
+            "/" to "/",
+            "\"" to "\"\"",
+            "'" to "''",
+            "." to ".",
+            "," to ", ",
+            "\\n" to "\\n"
+        )
+
+        "java" -> listOf(
+            "Tab" to "    ",
+            ";" to ";",
+            "{" to "{}",
+            "}" to "}",
+            "(" to "()",
+            ")" to ")",
+            "[" to "[]",
+            "]" to "]",
+            "." to ".",
+            "=" to "=",
+            "==" to " == ",
+            "!=" to " != ",
+            "\"" to "\"\"",
+            "'" to "''",
+            "@" to "@",
+            "&&" to " && ",
+            "||" to " || ",
+            "!" to "!",
+            "?" to "?",
+            ":" to ":",
+            "+" to "+",
+            "-" to "-",
+            "*" to "*",
+            "/" to "/",
+            "," to ", ",
+            "<" to "<",
+            ">" to ">"
+        )
+
+        "kt", "kts" -> listOf(
+            "Tab" to "    ",
+            "." to ".",
+            "?" to "?",
+            "?:" to " ?: ",
+            "!!" to "!!",
+            "->" to " -> ",
+            "(" to "()",
+            ")" to ")",
+            "{" to "{}",
+            "}" to "}",
+            "[" to "[]",
+            "]" to "]",
+            ":" to ": ",
+            "=" to "=",
+            "==" to " == ",
+            "!=" to " != ",
+            "\"" to "\"\"",
+            "\"\"\"" to "\"\"\"\"\"\"",
+            "$" to "$",
+            "," to ", ",
+            "&&" to " && ",
+            "||" to " || "
+        )
+
+        "html", "htm", "xml" -> listOf(
+            "Tab" to "    ",
+            "<" to "<",
+            ">" to ">",
+            "</" to "</",
+            "/>" to " />",
+            "=" to "=",
+            "\"" to "\"\"",
+            "'" to "''",
+            "/" to "/",
+            "!" to "!",
+            "-" to "-",
+            "_" to "_",
+            ":" to ":",
+            ";" to ";",
+            "&" to "&",
+            "<!--" to "<!--  -->"
+        )
+
+        "css", "scss" -> listOf(
+            "Tab" to "    ",
+            "{" to "{}",
+            "}" to "}",
+            ":" to ": ",
+            ";" to ";",
+            "#" to "#",
+            "." to ".",
+            "-" to "-",
+            "(" to "()",
+            ")" to ")",
+            "%" to "%",
+            "px" to "px",
+            "rem" to "rem",
+            "\"" to "\"\"",
+            "'" to "''",
+            "," to ", ",
+            "@" to "@"
+        )
+
+        "js", "mjs", "ts", "tsx", "jsx" -> listOf(
+            "Tab" to "    ",
+            ";" to ";",
+            "=>" to " => ",
+            "(" to "()",
+            ")" to ")",
+            "{" to "{}",
+            "}" to "}",
+            "[" to "[]",
+            "]" to "]",
+            "." to ".",
+            "?" to "?",
+            "?." to "?.",
+            "??" to " ?? ",
+            "=" to "=",
+            "===" to " === ",
+            "!==" to " !== ",
+            "\"" to "\"\"",
+            "'" to "''",
+            "`" to "``",
+            "$" to "$",
+            ":" to ": ",
+            "," to ", ",
+            "&&" to " && ",
+            "||" to " || ",
+            "!" to "!"
+        )
+
+        "rs" -> listOf(
+            "Tab" to "    ",
+            ";" to ";",
+            "->" to " -> ",
+            "=>" to " => ",
+            "::" to "::",
+            "&" to "&",
+            "&mut " to "&mut ",
+            "*" to "*",
+            "(" to "()",
+            ")" to ")",
+            "{" to "{}",
+            "}" to "}",
+            "[" to "[]",
+            "]" to "]",
+            ":" to ": ",
+            "=" to "=",
+            "==" to " == ",
+            "!=" to " != ",
+            "!" to "!",
+            "?" to "?",
+            "\"" to "\"\"",
+            "'" to "''",
+            "." to ".",
+            "," to ", "
+        )
+
+        "go" -> listOf(
+            "Tab" to "    ",
+            ":=" to " := ",
+            ";" to ";",
+            "(" to "()",
+            ")" to ")",
+            "{" to "{}",
+            "}" to "}",
+            "[" to "[]",
+            "]" to "]",
+            "." to ".",
+            "*" to "*",
+            "&" to "&",
+            "<-" to " <- ",
+            "=" to "=",
+            "==" to " == ",
+            "!=" to " != ",
+            "\"" to "\"\"",
+            "`" to "``",
+            "," to ", ",
+            "_" to "_"
+        )
+
+        "sql" -> listOf(
+            "Tab" to "    ",
+            ";" to ";",
+            "*" to "*",
+            "," to ", ",
+            "(" to "()",
+            ")" to ")",
+            "=" to "=",
+            "<>" to " <> ",
+            "<" to "<",
+            ">" to ">",
+            "<=" to " <= ",
+            ">=" to " >= ",
+            "'" to "''",
+            "\"" to "\"\"",
+            "_" to "_",
+            "%" to "%",
+            "." to "."
+        )
+
+        "sh", "bash" -> listOf(
+            "Tab" to "    ",
+            "$" to "$",
+            "\${}" to "\${}",
+            "\"" to "\"\"",
+            "'" to "''",
+            "|" to " | ",
+            ">" to " > ",
+            "<" to " < ",
+            ">>" to " >> ",
+            "&" to "&",
+            "&&" to " && ",
+            "||" to " || ",
+            ";" to ";",
+            "\\" to "\\",
+            "=" to "=",
+            "==" to " == ",
+            "[" to "[ ",
+            "]" to " ]",
+            "#" to "# ",
+            "*" to "*",
+            "/" to "/"
+        )
+
+        else -> listOf(
+            "Tab" to "    ",
+            "{" to "{}",
+            "}" to "}",
+            "(" to "()",
+            ")" to ")",
+            "[" to "[]",
+            "]" to "]",
+            ":" to ":",
+            ";" to ";",
+            "=" to "=",
+            "\"" to "\"\"",
+            "'" to "''",
+            "<" to "<",
+            ">" to ">",
+            "_" to "_",
+            "->" to "->",
+            "+" to "+",
+            "-" to "-",
+            "*" to "*",
+            "/" to "/",
+            "\\" to "\\",
+            "|" to "|",
+            "&" to "&",
+            "!" to "!",
+            "?" to "?"
+        )
+    }
+}
+
+private fun getLanguageKeywords(ext: String): List<String> {
+    return when (ext) {
+        "py" -> listOf(
+            "def", "class", "import", "from", "return", "if", "elif", "else", "for", "while",
+            "break", "continue", "try", "except", "finally", "with", "as", "lambda", "yield",
+            "global", "nonlocal", "assert", "pass", "raise", "print", "input", "len", "range",
+            "enumerate", "zip", "isinstance", "str", "int", "float", "bool", "list", "dict",
+            "set", "tuple", "open", "True", "False", "None", "self"
+        )
+        "java" -> listOf(
+            "public", "private", "protected", "static", "final", "class", "interface", "extends",
+            "implements", "void", "int", "long", "float", "double", "boolean", "char", "String",
+            "return", "if", "else", "for", "while", "do", "switch", "case", "break", "continue",
+            "try", "catch", "finally", "throw", "throws", "new", "this", "super", "null", "true",
+            "false", "package", "import", "System", "out", "println", "print", "main"
+        )
+        "c", "cpp", "cc", "cxx" -> listOf(
+            "int", "char", "float", "double", "void", "long", "short", "unsigned", "signed",
+            "const", "static", "sizeof", "struct", "union", "enum", "typedef", "return", "if",
+            "else", "for", "while", "do", "switch", "case", "break", "continue", "goto", "auto",
+            "extern", "inline", "printf", "scanf", "main", "class", "public", "private",
+            "protected", "virtual", "template", "namespace", "using", "std", "cout", "cin",
+            "endl", "vector", "string", "nullptr", "true", "false", "new", "delete"
+        )
+        "rs" -> listOf(
+            "fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "for", "in", "while",
+            "loop", "if", "else", "match", "return", "break", "continue", "as", "const", "static",
+            "type", "use", "mod", "crate", "self", "Self", "super", "where", "ref", "move",
+            "true", "false", "println", "print", "vec", "Option", "Some", "None", "Result",
+            "Ok", "Err", "String", "i32", "i64", "u32", "u64", "f32", "f64", "bool", "char"
+        )
+        "js", "mjs", "ts", "tsx", "jsx" -> listOf(
+            "function", "const", "let", "var", "return", "if", "else", "for", "while", "do",
+            "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new",
+            "this", "class", "extends", "super", "import", "export", "from", "default", "async",
+            "await", "yield", "typeof", "instanceof", "null", "undefined", "true", "false",
+            "console", "log", "error", "warn", "document", "window", "Promise"
+        )
+        "kt", "kts" -> listOf(
+            "fun", "val", "var", "class", "interface", "object", "package", "import", "return",
+            "if", "else", "when", "for", "while", "do", "break", "continue", "try", "catch",
+            "finally", "throw", "this", "super", "null", "true", "false", "is", "as", "in",
+            "out", "override", "open", "private", "public", "protected", "internal", "data",
+            "sealed", "suspend", "println", "print", "listOf", "mapOf", "setOf"
+        )
+        "go" -> listOf(
+            "func", "var", "const", "type", "struct", "interface", "package", "import", "return",
+            "if", "else", "for", "range", "switch", "case", "default", "break", "continue",
+            "goto", "defer", "go", "select", "chan", "map", "make", "new", "len", "cap",
+            "append", "copy", "close", "panic", "recover", "true", "false", "nil", "int",
+            "string", "bool", "error", "fmt", "Println", "Printf"
+        )
+        "html", "htm", "xml" -> listOf(
+            "div", "span", "p", "h1", "h2", "h3", "h4", "a", "img", "ul", "ol", "li", "table",
+            "tr", "td", "th", "form", "input", "button", "select", "option", "textarea", "script",
+            "style", "link", "meta", "head", "body", "html", "title", "header", "footer", "nav",
+            "class", "id", "src", "href", "rel", "type", "name", "value"
+        )
+        "css", "scss" -> listOf(
+            "color", "background", "margin", "padding", "border", "border-radius", "width",
+            "height", "font-size", "font-family", "font-weight", "display", "flex", "grid",
+            "justify-content", "align-items", "text-align", "position", "top", "bottom", "left",
+            "right", "z-index", "overflow", "opacity", "cursor", "none", "block", "auto", "center"
+        )
+        "sh", "bash" -> listOf(
+            "echo", "read", "exit", "if", "then", "else", "elif", "fi", "for", "in", "do", "done",
+            "while", "until", "case", "esac", "function", "return", "local", "export", "set",
+            "source", "alias", "cd", "ls", "mkdir", "rm", "cp", "mv", "cat", "grep", "chmod"
+        )
+        "sql" -> listOf(
+            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
+            "CREATE", "TABLE", "DROP", "ALTER", "ADD", "PRIMARY", "KEY", "FOREIGN", "REFERENCES",
+            "JOIN", "INNER", "LEFT", "RIGHT", "ON", "GROUP", "BY", "ORDER", "ASC", "DESC",
+            "HAVING", "LIMIT", "DISTINCT", "AS", "AND", "OR", "NOT", "IN", "IS", "NULL", "LIKE"
+        )
+        else -> emptyList()
+    }
 }

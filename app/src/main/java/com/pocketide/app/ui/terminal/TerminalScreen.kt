@@ -41,12 +41,15 @@ fun TerminalScreen(
     onRerun: () -> Unit,
     onStop: () -> Unit = {},
     onSendInput: (String) -> Unit = {},
+    onClear: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     var showInputDialog by remember { mutableStateOf(false) }
+    var showSearchFilter by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val scrollState = rememberScrollState()
 
@@ -188,6 +191,34 @@ fun TerminalScreen(
             }
             Spacer(Modifier.width(4.dp))
 
+            // Clear output button
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    Icons.Default.ClearAll,
+                    contentDescription = "Clear Terminal",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+
+            // Search / Filter output button
+            IconButton(
+                onClick = { showSearchFilter = !showSearchFilter },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = "Filter Output",
+                    tint = if (showSearchFilter || searchQuery.isNotEmpty()) Color(0xFF4CAF50) else Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+
             // Copy button
             IconButton(
                 onClick = {
@@ -229,6 +260,45 @@ fun TerminalScreen(
 
         HorizontalDivider(color = Color(0xFF2D2D2D))
 
+        // Search Filter Bar
+        AnimatedVisibility(
+            visible = showSearchFilter,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF252526))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Search, null, tint = Color.Gray, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Filter terminal lines...", fontSize = 12.sp, color = Color.Gray) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF4CAF50),
+                        unfocusedBorderColor = Color(0xFF444444)
+                    ),
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(6.dp)
+                )
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, "Clear search", tint = Color.LightGray, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+
+        if (showSearchFilter) {
+            HorizontalDivider(color = Color(0xFF333333))
+        }
+
         // Content area (ALWAYS displayed, never hidden behind a blocking spinner)
         SelectionContainer(
             modifier = Modifier
@@ -241,7 +311,18 @@ fun TerminalScreen(
                     .verticalScroll(scrollState)
                     .padding(16.dp)
             ) {
-                if (result.output.isBlank() && result.error.isBlank()) {
+                val displayOutput = if (searchQuery.isBlank()) {
+                    result.output
+                } else {
+                    result.output.lines().filter { it.contains(searchQuery, ignoreCase = true) }.joinToString("\n")
+                }
+                val displayError = if (searchQuery.isBlank()) {
+                    result.error
+                } else {
+                    result.error.lines().filter { it.contains(searchQuery, ignoreCase = true) }.joinToString("\n")
+                }
+
+                if (displayOutput.isBlank() && displayError.isBlank()) {
                     if (isRunning) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(
@@ -267,9 +348,9 @@ fun TerminalScreen(
                     }
                 }
 
-                if (result.output.isNotBlank()) {
+                if (displayOutput.isNotBlank()) {
                     Text(
-                        result.output,
+                        displayOutput,
                         color = Color(0xFFE0E0E0),
                         fontSize = 13.sp,
                         fontFamily = FontFamily.Monospace,
@@ -277,8 +358,8 @@ fun TerminalScreen(
                     )
                 }
 
-                if (result.error.isNotBlank()) {
-                    if (result.output.isNotBlank()) Spacer(Modifier.height(12.dp))
+                if (displayError.isNotBlank()) {
+                    if (displayOutput.isNotBlank()) Spacer(Modifier.height(12.dp))
                     Text(
                         "Errors / STDERR:",
                         color = Color(0xFFFF5252),
@@ -287,7 +368,7 @@ fun TerminalScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        result.error,
+                        displayError,
                         color = Color(0xFFFF8A80),
                         fontSize = 13.sp,
                         fontFamily = FontFamily.Monospace,

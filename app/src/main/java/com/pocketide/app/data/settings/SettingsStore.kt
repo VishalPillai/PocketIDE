@@ -10,6 +10,22 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("dark_theme", true)
         set(v) = prefs.edit().putBoolean("dark_theme", v).apply()
 
+    var themePreset: String
+        get() = prefs.getString("theme_preset", "darcula") ?: "darcula"
+        set(v) = prefs.edit().putString("theme_preset", v).apply()
+
+    var sidebarPosition: String
+        get() = prefs.getString("sidebar_position", "left") ?: "left"
+        set(v) = prefs.edit().putString("sidebar_position", v).apply()
+
+    var symbolBarMode: String
+        get() = prefs.getString("symbol_bar_mode", "keyboard") ?: "keyboard"
+        set(v) = prefs.edit().putString("symbol_bar_mode", v).apply()
+
+    var showStatusBar: Boolean
+        get() = prefs.getBoolean("show_status_bar", true)
+        set(v) = prefs.edit().putBoolean("show_status_bar", v).apply()
+
     var fontSize: Float
         get() = prefs.getFloat("font_size", 14f)
         set(v) = prefs.edit().putFloat("font_size", v).apply()

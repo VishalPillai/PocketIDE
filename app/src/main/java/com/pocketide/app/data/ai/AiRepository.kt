@@ -47,7 +47,7 @@ class AiRepository(
         val preset = settings.aiProviderPreset
         return when (preset) {
             "free" -> streamFreeAi(history, fileContext, fileName)
-            "groq", "gemini", "openrouter" -> streamOpenAi(history, fileContext, fileName)
+            "groq", "gemini", "openrouter", "github" -> streamOpenAi(history, fileContext, fileName)
             "openai" -> if (apiKey.isBlank()) streamFreeAi(history, fileContext, fileName) else streamOpenAi(history, fileContext, fileName)
             "anthropic" -> streamAnthropic(history, fileContext, fileName)
             "ollama" -> streamOllama(history, fileContext, fileName)

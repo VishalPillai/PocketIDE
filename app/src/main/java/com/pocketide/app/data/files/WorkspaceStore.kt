@@ -89,17 +89,29 @@ class WorkspaceStore(private val context: Context) {
         return if (root.scheme == "file") {
             File(root.path!!, name).also { it.mkdirs() }.let(Uri::fromFile)
         } else {
-            DocumentFile.fromTreeUri(context, root)?.createDirectory(name)?.uri
-                ?: error("Unable to create directory")
+            val parentDoc = DocumentFile.fromTreeUri(context, root)
+            val existing = parentDoc?.findFile(name)
+            if (existing != null && existing.isDirectory) {
+                existing.uri
+            } else {
+                parentDoc?.createDirectory(name)?.uri
+                    ?: error("Unable to create directory")
+            }
         }
     }
 
-    fun renameFile(uri: Uri, newName: String): Boolean {
+    fun renameFile(uri: Uri, newName: String): Uri? {
         return if (uri.scheme == "file") {
             val f = File(uri.path!!)
-            f.renameTo(File(f.parentFile, newName))
+            val newFile = File(f.parentFile, newName)
+            if (f.renameTo(newFile)) Uri.fromFile(newFile) else null
         } else {
-            DocumentFile.fromSingleUri(context, uri)?.renameTo(newName) ?: false
+            try {
+                android.provider.DocumentsContract.renameDocument(context.contentResolver, uri, newName)
+            } catch (e: Exception) {
+                val doc = DocumentFile.fromSingleUri(context, uri) ?: DocumentFile.fromTreeUri(context, uri)
+                if (doc?.renameTo(newName) == true) doc.uri else null
+            }
         }
     }
 
@@ -119,22 +131,37 @@ class WorkspaceStore(private val context: Context) {
             val existing = if (current.scheme == "file") {
                 File(current.path!!, dir).takeIf { it.isDirectory }?.let(Uri::fromFile)
             } else {
-                DocumentFile.fromTreeUri(context, current)?.findFile(dir)?.uri
+                val doc = DocumentFile.fromTreeUri(context, current)
+                val found = doc?.findFile(dir)
+                if (found != null && found.isDirectory) found.uri else null
             }
             current = existing ?: if (current.scheme == "file") {
                 File(current.path!!, dir).also { it.mkdirs() }.let(Uri::fromFile)
             } else {
                 DocumentFile.fromTreeUri(context, current)?.createDirectory(dir)?.uri
-                    ?: error("Unable to create directory")
+                    ?: error("Unable to create directory: $dir")
             }
         }
         val fileName = parts.last()
         val uri = if (current.scheme == "file") {
             File(current.path!!, fileName).let(Uri::fromFile)
         } else {
-            DocumentFile.fromTreeUri(context, current)?.findFile(fileName)?.uri
-                ?: DocumentFile.fromTreeUri(context, current)?.createFile("text/plain", fileName)?.uri
-                ?: error("Unable to create file")
+            val parentDoc = DocumentFile.fromTreeUri(context, current) ?: error("Unable to access directory")
+            val existing = parentDoc.findFile(fileName)
+            if (existing != null && !existing.isDirectory) {
+                existing.uri
+            } else {
+                val newFile = parentDoc.createFile("application/octet-stream", fileName)
+                    ?: error("Unable to create file: $fileName")
+                if (newFile.name != fileName && newFile.name?.endsWith(".txt") == true && !fileName.endsWith(".txt")) {
+                    try {
+                        android.provider.DocumentsContract.renameDocument(context.contentResolver, newFile.uri, fileName)
+                    } catch (_: Exception) {
+                        newFile.renameTo(fileName)
+                    }
+                }
+                newFile.uri
+            }
         }
         write(uri, content)
     }
