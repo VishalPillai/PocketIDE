@@ -67,4 +67,16 @@ class SettingsStore(context: Context) {
     var aiCustomResponsePath: String
         get() = prefs.getString("ai_response_path", "") ?: ""
         set(v) = prefs.edit().putString("ai_response_path", v).apply()
+
+    var cloudApkBuildsEnabled: Boolean
+        get() = prefs.getBoolean("cloud_apk_builds_enabled", false)
+        set(v) = prefs.edit().putBoolean("cloud_apk_builds_enabled", v).apply()
+
+    var githubBuildRepository: String
+        get() = prefs.getString("github_build_repository", "VishalPillai/PocketIDE") ?: "VishalPillai/PocketIDE"
+        set(v) = prefs.edit().putString("github_build_repository", v).apply()
+
+    var githubBuildBranch: String
+        get() = prefs.getString("github_build_branch", "main") ?: "main"
+        set(v) = prefs.edit().putString("github_build_branch", v).apply()
 }

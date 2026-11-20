@@ -44,6 +44,9 @@ private val THEME_PRESETS = listOf(
 fun SettingsScreen(
     settingsVm: SettingsViewModel,
     aiVm: AiViewModel,
+    hasGithubBuildToken: Boolean,
+    onSaveGithubBuildToken: (String) -> Unit,
+    onClearGithubBuildToken: () -> Unit,
     onRevokeFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -62,10 +65,16 @@ fun SettingsScreen(
     val aiProviderPreset by settingsVm.aiProviderPresetState
     val aiCustomBodyTemplate by settingsVm.aiCustomBodyTemplateState
     val aiCustomResponsePath by settingsVm.aiCustomResponsePathState
+    val cloudApkBuildsEnabled by settingsVm.cloudApkBuildsEnabledState
+    val githubBuildRepository by settingsVm.githubBuildRepositoryState
+    val githubBuildBranch by settingsVm.githubBuildBranchState
 
     var apiKeyInput by remember { mutableStateOf(aiVm.apiKey) }
+    var githubBuildTokenInput by remember { mutableStateOf("") }
     var apiKeyVisible by remember { mutableStateOf(false) }
     var apiKeySaved by remember { mutableStateOf(false) }
+    var githubBuildTokenVisible by remember { mutableStateOf(false) }
+    var githubBuildTokenSaved by remember { mutableStateOf(false) }
     var presetExpanded by remember { mutableStateOf(false) }
     var themeExpanded by remember { mutableStateOf(false) }
 
@@ -392,6 +401,105 @@ fun SettingsScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+
+        item {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Text("Cloud APK Builds", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+        }
+
+        item {
+            SettingRow("Enable cloud APK builds") {
+                Switch(
+                    checked = cloudApkBuildsEnabled,
+                    onCheckedChange = { settingsVm.setCloudApkBuildsEnabled(it) }
+                )
+            }
+        }
+
+        item {
+            Text(
+                "Off by default. Builds run on GitHub Actions, so no Android SDK is downloaded to this device. When you build, Pocket IDE uploads a filtered workspace snapshot to a temporary GitHub branch and downloads the APK. This uses mobile data and GitHub Actions minutes; turn this off or remove the saved token to opt out.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        if (cloudApkBuildsEnabled) {
+            item {
+                OutlinedTextField(
+                    value = githubBuildRepository,
+                    onValueChange = { settingsVm.setGithubBuildRepository(it) },
+                    label = { Text("GitHub repository (owner/repo)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            item {
+                OutlinedTextField(
+                    value = githubBuildBranch,
+                    onValueChange = { settingsVm.setGithubBuildBranch(it) },
+                    label = { Text("Base branch") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            item {
+                OutlinedTextField(
+                    value = githubBuildTokenInput,
+                    onValueChange = { githubBuildTokenInput = it; githubBuildTokenSaved = false },
+                    label = { Text(if (hasGithubBuildToken) "GitHub token (saved encrypted)" else "GitHub fine-grained token") },
+                    singleLine = true,
+                    visualTransformation = if (githubBuildTokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { githubBuildTokenVisible = !githubBuildTokenVisible }) {
+                            Icon(if (githubBuildTokenVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Grant Actions: read/write and Contents: read/write for this repository only. The default branch must contain .github/workflows/build-apk.yml. The token stays on this device and is never included in the uploaded source archive.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (githubBuildTokenInput.isNotBlank()) {
+                                onSaveGithubBuildToken(githubBuildTokenInput.trim())
+                                githubBuildTokenInput = ""
+                                githubBuildTokenSaved = true
+                            }
+                        },
+                        enabled = githubBuildTokenInput.isNotBlank()
+                    ) {
+                        Icon(Icons.Default.Save, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save token")
+                    }
+                    if (hasGithubBuildToken) {
+                        TextButton(onClick = {
+                            onClearGithubBuildToken()
+                            githubBuildTokenSaved = false
+                        }) {
+                            Text("Remove saved token")
+                        }
+                    }
+                    if (githubBuildTokenSaved) {
+                        Text(
+                            "Saved",
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
+                }
             }
         }
 

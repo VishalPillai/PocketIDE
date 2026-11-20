@@ -1,0 +1,81 @@
+name: Pocket IDE APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out build snapshot
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Unpack workspace snapshot
+        shell: bash
+        run: |
+          test -f .pocketide-workspace.zip
+          mkdir -p "$RUNNER_TEMP/pocketide-workspace"
+          unzip -q .pocketide-workspace.zip -d "$RUNNER_TEMP/pocketide-workspace"
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          cp -a "$RUNNER_TEMP/pocketide-workspace/." .
+          rm -rf "$RUNNER_TEMP/pocketide-workspace" .pocketide-workspace.zip
+          test -f settings.gradle || test -f settings.gradle.kts
+          test -f app/build.gradle || test -f app/build.gradle.kts
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+          cache-provider: basic
+
+      - name: Build debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketide-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  cleanup:
+    if: always()
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Remove temporary build branch
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const ref = context.ref.replace(/^refs\/heads\//, "");
+            if (!ref.startsWith("pocketide-build/")) return;
+            try {
+              await github.rest.git.deleteRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `heads/${ref}`
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }

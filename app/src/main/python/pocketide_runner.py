@@ -12,46 +12,15 @@ from pocketide_gui_bridge import reset_bridge, get_current_bridge
 
 
 def _patch_matplotlib_if_needed():
-    if "matplotlib" in sys.modules:
+    if "matplotlib" in sys.modules or "matplotlib.pyplot" in sys.modules:
         try:
-            import matplotlib
-            matplotlib.use("Agg")
-            if "matplotlib.pyplot" in sys.modules:
-                import matplotlib.pyplot as plt
-                figs = [plt.figure(num) for num in plt.get_fignums()]
-                if figs:
-                    import base64
-                    from pocketide_gui_bridge import get_current_bridge, notify_gui_ready
-                    img_htmls = []
-                    for fig in figs:
-                        buf = io.BytesIO()
-                        fig.savefig(buf, format='png', bbox_inches='tight', dpi=150)
-                        buf.seek(0)
-                        b64 = base64.b64encode(buf.read()).decode('utf-8')
-                        img_htmls.append(f'<div style="text-align:center;margin:16px 0;"><img src="data:image/png;base64,{b64}" style="max-width:100%;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.3);"></div>')
-
-                    html = f"""<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Matplotlib Plot - PocketIDE</title>
-<style>
-body {{ background: #181818; color: #fff; font-family: -apple-system, sans-serif; padding: 16px; margin: 0; }}
-.header {{ display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #333; padding-bottom: 8px; margin-bottom: 16px; }}
-h2 {{ font-size: 16px; color: #4CAF50; margin: 0; }}
-</style>
-</head>
-<body>
-<div class="header">
-    <h2>📊 Matplotlib Plot</h2>
-</div>
-{"".join(img_htmls)}
-</body>
-</html>"""
-                    bridge = get_current_bridge()
-                    bridge.register_matplotlib(html)
-                    notify_gui_ready(html, "Matplotlib Plot")
-                    plt.close('all')
+            import matplotlib.pyplot as plt
+            if hasattr(plt, "gcf"):
+                fig = plt.gcf()
+                if fig and hasattr(fig, "axes_list") and fig.axes_list and any(len(ax.elements) > 0 for ax in fig.axes_list):
+                    plt.show()
+                elif hasattr(plt, "get_fignums") and plt.get_fignums():
+                    plt.show()
         except Exception:
             pass
 
@@ -155,6 +124,12 @@ def run_source(source, callback=None, stdin_input=""):
     if "turtle" in sys.modules:
         try:
             sys.modules["turtle"].reset_all()
+        except Exception:
+            pass
+
+    if "matplotlib.pyplot" in sys.modules:
+        try:
+            sys.modules["matplotlib.pyplot"].close("all")
         except Exception:
             pass
 

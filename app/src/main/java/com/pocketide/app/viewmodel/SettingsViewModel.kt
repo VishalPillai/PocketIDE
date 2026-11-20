@@ -26,6 +26,9 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
     val aiProviderPresetState: MutableState<String> = mutableStateOf(store.aiProviderPreset)
     val aiCustomBodyTemplateState: MutableState<String> = mutableStateOf(store.aiCustomBodyTemplate)
     val aiCustomResponsePathState: MutableState<String> = mutableStateOf(store.aiCustomResponsePath)
+    val cloudApkBuildsEnabledState: MutableState<Boolean> = mutableStateOf(store.cloudApkBuildsEnabled)
+    val githubBuildRepositoryState: MutableState<String> = mutableStateOf(store.githubBuildRepository)
+    val githubBuildBranchState: MutableState<String> = mutableStateOf(store.githubBuildBranch)
 
     fun setDarkTheme(v: Boolean) { darkThemeState.value = v; store.darkTheme = v }
     fun setThemePreset(v: String) {
@@ -97,4 +100,7 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
 
     fun setAiCustomBodyTemplate(v: String) { aiCustomBodyTemplateState.value = v; store.aiCustomBodyTemplate = v }
     fun setAiCustomResponsePath(v: String) { aiCustomResponsePathState.value = v; store.aiCustomResponsePath = v }
+    fun setCloudApkBuildsEnabled(v: Boolean) { cloudApkBuildsEnabledState.value = v; store.cloudApkBuildsEnabled = v }
+    fun setGithubBuildRepository(v: String) { githubBuildRepositoryState.value = v; store.githubBuildRepository = v }
+    fun setGithubBuildBranch(v: String) { githubBuildBranchState.value = v; store.githubBuildBranch = v }
 }

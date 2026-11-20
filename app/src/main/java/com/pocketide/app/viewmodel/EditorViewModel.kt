@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class EditorTab(
     val uri: Uri,
@@ -129,6 +130,20 @@ class EditorViewModel(private val store: WorkspaceStore) : ViewModel() {
             }
         }
         autosaveJob?.cancel()
+    }
+
+    suspend fun saveAllAndWait() {
+        autosaveJob?.cancel()
+        val dirtyTabs = tabs.filter { it.dirty }
+        withContext(Dispatchers.IO) {
+            dirtyTabs.forEach { store.write(it.uri, it.text) }
+        }
+        val savedText = dirtyTabs.associate { it.uri to it.text }
+        withContext(Dispatchers.Main) {
+            tabs = tabs.map { tab ->
+                if (savedText[tab.uri] == tab.text) tab.copy(dirty = false) else tab
+            }
+        }
     }
 
     private fun scheduleAutosave(index: Int) {

@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import com.pocketide.app.data.ai.AiRepository
+import com.pocketide.app.data.build.ApkBuildResult
+import com.pocketide.app.data.build.GithubActionsBuildService
+import com.pocketide.app.data.build.WorkspaceArchive
 import com.pocketide.app.data.files.WorkspaceFile
 import com.pocketide.app.data.files.WorkspaceStore
 import com.pocketide.app.data.settings.SettingsStore
@@ -53,6 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.LinkedBlockingQueue
@@ -139,6 +143,11 @@ class MainActivity : ComponentActivity() {
         var pendingFileType by remember { mutableStateOf("") }
         var pendingFileParent by remember { mutableStateOf<Uri?>(null) }
         var gitMessage by remember { mutableStateOf("") }
+        var buildStatus by remember { mutableStateOf("") }
+        var buildError by remember { mutableStateOf("") }
+        var preparedBuildArchive by remember { mutableStateOf<WorkspaceArchive?>(null) }
+        var completedApkBuild by remember { mutableStateOf<ApkBuildResult?>(null) }
+        var pendingApkExport by remember { mutableStateOf<File?>(null) }
 
         var executionResult by remember { mutableStateOf(ExecutionResult(title = "", output = "")) }
         var isExecuting by remember { mutableStateOf(false) }
@@ -163,6 +172,16 @@ class MainActivity : ComponentActivity() {
 
         fun navigateBack() {
             when {
+                dialog == "confirm_apk_upload" -> {
+                    preparedBuildArchive?.file?.delete()
+                    preparedBuildArchive = null
+                    dialog = null
+                }
+                dialog == "apk_build_complete" -> {
+                    completedApkBuild?.apkFile?.delete()
+                    completedApkBuild = null
+                    dialog = null
+                }
                 dialog != null -> dialog = null
                 showFileTree -> showFileTree = false
                 backStack.isNotEmpty() -> {
@@ -183,8 +202,110 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        BackHandler(enabled = screen != Screen.HOME || showFileTree || dialog != null) {
+        val apkExportLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+        ) { destination ->
+            val apk = pendingApkExport
+            pendingApkExport = null
+            if (destination != null && apk != null) {
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        contentResolver.openOutputStream(destination, "w")?.use { output ->
+                            apk.inputStream().use { input -> input.copyTo(output) }
+                        } ?: error("Unable to create the selected APK file.")
+                        apk.delete()
+                        withContext(Dispatchers.Main) {
+                            completedApkBuild = null
+                            dialog = null
+                            android.widget.Toast.makeText(
+                                this@MainActivity,
+                                "APK saved successfully.",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            android.widget.Toast.makeText(
+                                this@MainActivity,
+                                "Could not save APK: ${e.message ?: "Unknown error"}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+        }
+
+        BackHandler(
+            enabled = (screen != Screen.HOME || showFileTree || dialog != null) &&
+                dialog != "preparing_apk_build" && dialog != "building_apk"
+        ) {
             navigateBack()
+        }
+
+        fun prepareCloudApkBuild() {
+            if (!settingsVm.cloudApkBuildsEnabledState.value ||
+                keystore.getString("github_actions_build_token").isBlank()
+            ) {
+                dialog = "cloud_build_settings_required"
+                return
+            }
+            buildError = ""
+            buildStatus = "Saving and preparing workspace…"
+            dialog = "preparing_apk_build"
+            scope.launch {
+                try {
+                    editorVm.saveAllAndWait()
+                    val archive = withContext(Dispatchers.IO) {
+                        GithubActionsBuildService.prepareWorkspace(this@MainActivity, store)
+                    }
+                    preparedBuildArchive = archive
+                    dialog = "confirm_apk_upload"
+                } catch (e: Exception) {
+                    preparedBuildArchive?.file?.delete()
+                    preparedBuildArchive = null
+                    buildError = e.message ?: "Unable to prepare the workspace."
+                    dialog = "apk_build_error"
+                }
+            }
+        }
+
+        fun runCloudApkBuild() {
+            val archive = preparedBuildArchive ?: run {
+                buildError = "The prepared workspace snapshot is no longer available."
+                dialog = "apk_build_error"
+                return
+            }
+            val token = keystore.getString("github_actions_build_token")
+            val repository = settingsVm.githubBuildRepositoryState.value.trim()
+            val branch = settingsVm.githubBuildBranchState.value.trim()
+            buildStatus = "Starting cloud build…"
+            dialog = "building_apk"
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val result = GithubActionsBuildService.build(
+                        this@MainActivity,
+                        archive,
+                        repository,
+                        branch,
+                        token
+                    ) { status ->
+                        scope.launch(Dispatchers.Main) { buildStatus = status }
+                    }
+                    withContext(Dispatchers.Main) {
+                        preparedBuildArchive = null
+                        completedApkBuild = result
+                        dialog = "apk_build_complete"
+                    }
+                } catch (e: Exception) {
+                    archive.file.delete()
+                    withContext(Dispatchers.Main) {
+                        preparedBuildArchive = null
+                        buildError = e.message ?: "Cloud APK build failed."
+                        dialog = "apk_build_error"
+                    }
+                }
+            }
         }
 
         fun openFile(file: WorkspaceFile) {
@@ -470,6 +591,7 @@ class MainActivity : ComponentActivity() {
                                 showStatusBar = showStatusBar,
                                 showLineNumbers = showLineNumbers,
                                 onOpenExplorer = { showFileTree = true },
+                                onNewFile = { dialog = "new_file" },
                                 onQuickOpen = { dialog = "quick_open" },
                                 onOpenAi = { navigateTo(Screen.AI) },
                                 onOpenSettings = { navigateTo(Screen.SETTINGS) },
@@ -626,6 +748,9 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             settingsVm = settingsVm,
                             aiVm = aiVm,
+                            hasGithubBuildToken = keystore.getString("github_actions_build_token").isNotBlank(),
+                            onSaveGithubBuildToken = { keystore.putString("github_actions_build_token", it) },
+                            onClearGithubBuildToken = { keystore.remove("github_actions_build_token") },
                             onRevokeFolder = {
                                 store.clearWorkspaceAccess()
                                 fileTreeVm.refresh()
@@ -671,29 +796,160 @@ class MainActivity : ComponentActivity() {
         }
 
         when (dialog) {
-            "new_file" -> NewFileDialog(
-                onCreate = { name, type ->
-                    val ext = languageExtensions[type] ?: ".txt"
-                    val finalName = when {
-                        name.contains('.') -> name
-                        name.endsWith(ext, ignoreCase = true) -> name
-                        else -> "$name$ext"
-                    }
-                    if (ToolchainManager.isOnlineLanguage(type) && !ToolchainManager.isInstalled(this@MainActivity, ext)) {
-                        pendingFileName = finalName
-                        pendingFileType = type
-                        pendingFileParent = newFileParent
-                        dialog = "online_execution_info"
-                    } else {
-                        fileTreeVm.createFile(finalName, newFileParent, starterContent(type)) { uri ->
-                            openFile(WorkspaceFile(finalName, uri, false))
-                        }
-                        newFileParent = null
+            "cloud_build_settings_required" -> AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("Set Up Cloud APK Builds") },
+                text = {
+                    Text(
+                        "Enable Cloud APK Builds in Settings and save a GitHub fine-grained token with Actions and Contents read/write access for your repository."
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
                         dialog = null
+                        navigateTo(Screen.SETTINGS)
+                    }) { Text("Open Settings") }
+                },
+                dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } }
+            )
+            "preparing_apk_build" -> AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Preparing APK Build") },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(22.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(buildStatus)
                     }
                 },
-                onCancel = { newFileParent = null; dialog = null }
+                confirmButton = {}
             )
+            "confirm_apk_upload" -> {
+                val archive = preparedBuildArchive
+                AlertDialog(
+                    onDismissRequest = {
+                        archive?.file?.delete()
+                        preparedBuildArchive = null
+                        dialog = null
+                    },
+                    title = { Text("Upload Workspace and Build?") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "This will upload ${archive?.fileCount ?: 0} files " +
+                                    "(${archive?.let { "%.1f MB".format(it.byteCount / (1024f * 1024f)) } ?: "0 MB"}) " +
+                                    "to ${settingsVm.githubBuildRepositoryState.value} and run GitHub Actions on a temporary branch."
+                            )
+                            Text(
+                                "The upload uses mobile data. Generated/cache folders, .github workflows, local.properties, and common key files are excluded. Review your workspace for other secrets before continuing.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                "Pocket IDE removes the temporary branch after the build. GitHub retains the APK artifact for up to 7 days.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = ::runCloudApkBuild,
+                            enabled = archive != null
+                        ) { Text("Upload & Build") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            archive?.file?.delete()
+                            preparedBuildArchive = null
+                            dialog = null
+                        }) { Text("Cancel") }
+                    }
+                )
+            }
+            "building_apk" -> AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Building APK") },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(22.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(buildStatus)
+                    }
+                },
+                confirmButton = {}
+            )
+            "apk_build_complete" -> {
+                val result = completedApkBuild
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("APK Ready") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("The debug APK was built successfully.")
+                            if (result != null) {
+                                Text("GitHub run: ${result.runUrl}", style = MaterialTheme.typography.bodySmall)
+                                result.cleanupWarning?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val apk = result?.apkFile
+                                if (apk != null) {
+                                    pendingApkExport = apk
+                                    apkExportLauncher.launch(apk.name)
+                                }
+                            },
+                            enabled = result?.apkFile?.exists() == true
+                        ) { Text("Save APK…") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            result?.apkFile?.delete()
+                            completedApkBuild = null
+                            dialog = null
+                        }) { Text("Discard") }
+                    }
+                )
+            }
+            "apk_build_error" -> AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("APK Build Failed") },
+                text = { Text(buildError) },
+                confirmButton = { TextButton(onClick = { dialog = null }) { Text("Close") } }
+            )
+            "new_file" -> {
+                val existingNames = remember(editorVm.tabs, fileTreeVm.rootFiles) {
+                    (editorVm.tabs.map { it.name } + fileTreeVm.rootFiles.map { it.name } + fileTreeVm.childrenMap.values.flatten().map { it.name }).distinct()
+                }
+                NewFileDialog(
+                    existingNames = existingNames,
+                    onCreate = { name, type ->
+                        val ext = languageExtensions[type] ?: ".txt"
+                        val finalName = when {
+                            name.contains('.') -> name
+                            name.endsWith(ext, ignoreCase = true) -> name
+                            else -> "$name$ext"
+                        }
+                        if (ToolchainManager.isOnlineLanguage(type) && !ToolchainManager.isInstalled(this@MainActivity, ext)) {
+                            pendingFileName = finalName
+                            pendingFileType = type
+                            pendingFileParent = newFileParent
+                            dialog = "online_execution_info"
+                        } else {
+                            fileTreeVm.createFile(finalName, newFileParent, starterContent(type)) { uri ->
+                                openFile(WorkspaceFile(finalName, uri, false))
+                            }
+                            newFileParent = null
+                            dialog = null
+                        }
+                    },
+                    onCancel = { newFileParent = null; dialog = null }
+                )
+            }
             "online_execution_info" -> {
                 AlertDialog(
                     onDismissRequest = {
@@ -823,6 +1079,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onRunWithInput = { dialog = "run_with_input" },
                 onGit = { dialog = "git" },
+                onBuildApk = ::prepareCloudApkBuild,
                 isDark = themePreset != "github" && themePreset != "eclipse",
                 onToggleDark = {
                     val next = if (themePreset == "github" || themePreset == "eclipse") "darcula" else "github"
@@ -929,10 +1186,27 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun getNextUntitledName(existingNames: List<String>): String {
+    val baseNames = existingNames.map { it.substringBeforeLast('.').trim().lowercase() }.toSet()
+    if ("untitled" !in baseNames) {
+        return "untitled"
+    }
+    var counter = 1
+    while ("untitled $counter" in baseNames) {
+        counter++
+    }
+    return "untitled $counter"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NewFileDialog(onCreate: (String, String) -> Unit, onCancel: () -> Unit) {
-    var name by remember { mutableStateOf("untitled") }
+private fun NewFileDialog(
+    existingNames: List<String> = emptyList(),
+    onCreate: (String, String) -> Unit,
+    onCancel: () -> Unit
+) {
+    val defaultName = remember(existingNames) { getNextUntitledName(existingNames) }
+    var name by remember(defaultName) { mutableStateOf(defaultName) }
     var type by remember { mutableStateOf("Python") }
     var expanded by remember { mutableStateOf(false) }
 
@@ -1013,6 +1287,7 @@ private fun MenuDialog(
     onShare: () -> Unit,
     onRunWithInput: () -> Unit,
     onGit: () -> Unit,
+    onBuildApk: () -> Unit,
     isDark: Boolean,
     onToggleDark: () -> Unit,
     onSettings: () -> Unit,
@@ -1052,6 +1327,11 @@ private fun MenuDialog(
                     Icon(Icons.Default.Upload, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Clone GitHub Repo")
+                }
+                TextButton(onBuildApk) {
+                    Icon(Icons.Default.Android, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Build APK in Cloud")
                 }
                 TextButton(onSettings) {
                     Icon(Icons.Default.Settings, null)

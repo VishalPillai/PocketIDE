@@ -122,6 +122,7 @@ fun SoraEditorView(
                     val panelRoot = actionWindow.view
                     val hsv = panelRoot.findViewById<android.view.View>(io.github.rosemoe.sora.R.id.panel_hv) as? android.widget.HorizontalScrollView
                     val innerLayout = hsv?.getChildAt(0) as? android.widget.LinearLayout
+                    val copyBtn = panelRoot.findViewById<android.widget.ImageButton>(io.github.rosemoe.sora.R.id.panel_btn_copy)
                     if (innerLayout != null && innerLayout.findViewWithTag<android.view.View>("panel_btn_delete") == null) {
                         val deleteBtn = android.widget.ImageButton(ctx).apply {
                             tag = "panel_btn_delete"
@@ -130,8 +131,9 @@ fun SoraEditorView(
                                 (45 * ctx.resources.displayMetrics.density).toInt()
                             )
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            setImageResource(android.R.drawable.ic_menu_delete)
-                            setColorFilter(android.graphics.Color.WHITE)
+                            setImageResource(com.pocketide.app.R.drawable.round_delete_20)
+                            copyBtn?.colorFilter?.let { colorFilter = it }
+                            copyBtn?.imageTintList?.let { imageTintList = it }
                             contentDescription = "Delete"
                             setOnClickListener {
                                 deleteText()
@@ -152,6 +154,8 @@ fun SoraEditorView(
                 }
                 subscribeEvent(SelectionChangeEvent::class.java) { e, _ ->
                     viewModel.onCursorChanged(tabIndex, e.left.line + 1, e.left.column + 1)
+                    val delBtn = actionWindow.view.findViewWithTag<android.view.View>("panel_btn_delete")
+                    delBtn?.visibility = if (cursor.isSelected) android.view.View.VISIBLE else android.view.View.GONE
                 }
                 setText(tab.text)
                 isSettingInitialText = false
@@ -223,6 +227,7 @@ fun EditorScreen(
         showStatusBar: Boolean = true,
         showLineNumbers: Boolean = true,
     onOpenExplorer: () -> Unit,
+    onNewFile: () -> Unit = {},
     onQuickOpen: () -> Unit = {},
     onOpenAi: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -320,6 +325,17 @@ fun EditorScreen(
                 }
 
                     // 3. Action Buttons
+                IconButton(
+                    onClick = onNewFile,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "New File",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 IconButton(
                     onClick = onRun,
                     modifier = Modifier.size(32.dp)
