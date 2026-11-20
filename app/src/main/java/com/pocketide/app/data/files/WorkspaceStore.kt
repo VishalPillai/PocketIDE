@@ -28,6 +28,25 @@ class WorkspaceStore(private val context: Context) {
 
     fun setLastFile(uri: Uri) = prefs.edit().putString("last_file_uri", uri.toString()).apply()
 
+    fun getRecentFiles(): List<Pair<String, Uri>> {
+        val raw = prefs.getString("recent_files_list", null) ?: return emptyList()
+        return raw.split(";").mapNotNull { entry ->
+            val parts = entry.split("|")
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                Pair(parts[0], Uri.parse(parts[1]))
+            } else null
+        }
+    }
+
+    fun addRecentFile(name: String, uri: Uri) {
+        val current = getRecentFiles().toMutableList()
+        current.removeAll { it.second == uri || it.first == name }
+        current.add(0, Pair(name, uri))
+        val trimmed = current.take(5)
+        val serialized = trimmed.joinToString(";") { "${it.first}|${it.second}" }
+        prefs.edit().putString("recent_files_list", serialized).putString("last_file_uri", uri.toString()).apply()
+    }
+
     fun clearWorkspaceAccess() {
         prefs.getString("tree_uri", null)?.let { stored ->
             runCatching {

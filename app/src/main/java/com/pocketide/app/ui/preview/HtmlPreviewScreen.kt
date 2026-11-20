@@ -56,7 +56,11 @@ fun HtmlPreviewScreen(
 
             IconButton(
                 onClick = {
-                    webViewRef?.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                    if (html.startsWith("http://") || html.startsWith("https://")) {
+                        webViewRef?.reload()
+                    } else {
+                        webViewRef?.loadDataWithBaseURL("https://pocketide.app", html, "text/html", "UTF-8", null)
+                    }
                 },
                 modifier = Modifier.size(28.dp)
             ) {
@@ -101,12 +105,21 @@ fun HtmlPreviewScreen(
                         }
                     }
                     webChromeClient = WebChromeClient()
-                    loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                    if (html.startsWith("http://") || html.startsWith("https://")) {
+                        loadUrl(html)
+                    } else {
+                        loadDataWithBaseURL("https://pocketide.app", html, "text/html", "UTF-8", null)
+                    }
                     webViewRef = this
                 }
             },
             update = { view ->
                 webViewRef = view
+                if (html.startsWith("http://") || html.startsWith("https://")) {
+                    if (view.url != html) view.loadUrl(html)
+                } else {
+                    view.loadDataWithBaseURL("https://pocketide.app", html, "text/html", "UTF-8", null)
+                }
             },
             modifier = Modifier
                 .fillMaxSize()

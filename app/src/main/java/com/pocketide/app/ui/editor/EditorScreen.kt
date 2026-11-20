@@ -88,6 +88,7 @@ fun SoraEditorView(
     fontSize: Float,
     softWrap: Boolean,
     themePreset: String = "darcula",
+    showLineNumbers: Boolean = true,
     viewModel: EditorViewModel,
     onEditorReady: (CodeEditor) -> Unit = {},
     modifier: Modifier = Modifier
@@ -96,11 +97,24 @@ fun SoraEditorView(
         factory = { ctx ->
             CodeEditor(ctx).apply {
                 onEditorReady(this)
+                val sd = ctx.resources.displayMetrics.scaledDensity
                 setTextSize(fontSize)
+                setScaleTextSizes(10f * sd, 32f * sd)
                 isWordwrap = softWrap
-                props.autoCompletionOnComposing = true
+                isLineNumberEnabled = showLineNumbers
+                props.apply {
+                    autoCompletionOnComposing = true
+                    symbolPairAutoCompletion = true
+                    autoIndent = true
+                    deleteEmptyLineFast = true
+                    deleteMultiSpaces = 4
+                    highlightMatchingDelimiters = true
+                    boldMatchingDelimiters = true
+                    useICULibToSelectWords = true
+                }
                 val completion = getComponent(EditorAutoCompletion::class.java).apply {
                     isEnabled = true
+                    setEnabledAnimation(true)
                 }
                 ensureTextMateRegistry(AssetsFileResolver(ctx.assets))
                 applyThemeScheme(themePreset)
@@ -109,9 +123,6 @@ fun SoraEditorView(
                     val isProgrammatic = (tag as? Boolean) == true
                     if (!isSettingInitialText && !isProgrammatic) {
                         viewModel.onTextChanged(tabIndex, text.toString())
-                        post {
-                            runCatching { completion.requireCompletion() }
-                        }
                     }
                 }
                 subscribeEvent(SelectionChangeEvent::class.java) { e, _ ->
@@ -125,6 +136,9 @@ fun SoraEditorView(
         update = { editor ->
             onEditorReady(editor)
             editor.applyThemeScheme(themePreset)
+            if (editor.isLineNumberEnabled != showLineNumbers) {
+                editor.isLineNumberEnabled = showLineNumbers
+            }
             val sd = editor.context.resources.displayMetrics.scaledDensity
             if (kotlin.math.abs(editor.textSizePx - fontSize * sd) > 0.5f) {
                 editor.setTextSize(fontSize)
@@ -162,7 +176,7 @@ private fun CodeEditor.applyLanguageForFile(fileName: String) {
                 val keywords = getLanguageKeywords(ext)
                 if (keywords.isNotEmpty()) {
                     setCompleterKeywords(keywords.toTypedArray())
-                    runCatching { autoCompleter?.setKeywords(keywords.toTypedArray(), true) }
+                    runCatching { autoCompleter?.setKeywords(keywords.toTypedArray(), false) }
                 }
             }
             setEditorLanguage(language)
@@ -178,6 +192,11 @@ fun EditorScreen(
     viewModel: EditorViewModel,
     fontSize: Float,
     softWrap: Boolean,
+        themePreset: String = "darcula",
+        sidebarPosition: String = "left",
+        symbolBarMode: String = "keyboard",
+        showStatusBar: Boolean = true,
+        showLineNumbers: Boolean = true,
     onOpenExplorer: () -> Unit,
     onQuickOpen: () -> Unit = {},
     onOpenAi: () -> Unit,
@@ -194,6 +213,7 @@ fun EditorScreen(
     var activeEditor by remember { mutableStateOf<CodeEditor?>(null) }
     var showFindReplace by remember { mutableStateOf(false) }
     var showAiPromptDialog by remember { mutableStateOf(false) }
+    var showSnippetDialog by remember { mutableStateOf(false) }
 
     fun formatActiveDocument() {
         val tab = activeTab ?: return
@@ -231,17 +251,19 @@ fun EditorScreen(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. Sidebar Toggle Menu Button (☰)
-                IconButton(
-                    onClick = onOpenExplorer,
-                    modifier = Modifier.size(36.dp).padding(start = 2.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Menu,
-                        contentDescription = "Explorer sidebar",
-                        tint = Color(0xFF4CAF50),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    // 1. Sidebar Toggle Button on Left if sidebarPosition is left
+                    if (sidebarPosition != "right") {
+                        IconButton(
+                            onClick = onOpenExplorer,
+                            modifier = Modifier.size(36.dp).padding(start = 2.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Menu,
+                                contentDescription = "Explorer sidebar",
+                                tint = Color(0xFF4CAF50),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                 }
 
                 // 2. Scrollable Tabs (taking majority width)
@@ -272,7 +294,7 @@ fun EditorScreen(
                     }
                 }
 
-                // 3. Action Buttons on Right
+                    // 3. Action Buttons
                 IconButton(
                     onClick = onRun,
                     modifier = Modifier.size(32.dp)
@@ -306,6 +328,22 @@ fun EditorScreen(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+
+                    // Sidebar Toggle Button on Right if sidebarPosition is right
+                    if (sidebarPosition == "right") {
+                        IconButton(
+                            onClick = onOpenExplorer,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Menu,
+                                contentDescription = "Explorer sidebar",
+                                tint = Color(0xFF4CAF50),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                 IconButton(
                     onClick = onOpenMenu,
                     modifier = Modifier.size(32.dp)
@@ -330,6 +368,8 @@ fun EditorScreen(
                         tabIndex = activeIndex,
                         fontSize = fontSize,
                         softWrap = softWrap,
+                        themePreset = themePreset,
+                        showLineNumbers = showLineNumbers,
                         viewModel = viewModel,
                         onEditorReady = { activeEditor = it },
                         modifier = Modifier.fillMaxSize()
@@ -349,14 +389,14 @@ fun EditorScreen(
                         Spacer(Modifier.height(12.dp))
                         Text("No file open", color = Color(0xFF555555), fontSize = 15.sp)
                         Spacer(Modifier.height(4.dp))
-                        Text("Tap ☰ on the top left to open your files", color = Color(0xFF444444), fontSize = 12.sp)
+                            Text("Tap ☰ to open your files", color = Color(0xFF444444), fontSize = 12.sp)
                     }
                 }
             }
         }
 
             // Mobile Coding Quick Symbol Bar (language-specific)
-            if (activeTab != null) {
+            if (activeTab != null && symbolBarMode != "hidden") {
                 val symbols = remember(activeTab.name) { getLanguageSymbols(activeTab.name) }
                 Surface(
                     color = Color(0xFF252526),
@@ -386,6 +426,25 @@ fun EditorScreen(
                                 Text(
                                     "💡 Suggest",
                                     color = Color(0xFFA5D6A7),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFF1E3A5F),
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clickable { showSnippetDialog = true }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "📋 Snippets",
+                                    color = Color(0xFF90CAF9),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -428,18 +487,24 @@ fun EditorScreen(
                 HorizontalDivider(color = Color(0xFF1E1E1E))
             }
 
-            EditorStatusBar(
-                tab = activeTab,
-                onRun = onRun,
-                onOpenAi = { showAiPromptDialog = true },
-                onFormat = ::formatActiveDocument,
-                onFindReplace = { showFindReplace = true }
-            )
+            if (showStatusBar) {
+                EditorStatusBar(
+                    tab = activeTab,
+                    onRun = onRun,
+                    onOpenAi = { showAiPromptDialog = true },
+                    onFormat = ::formatActiveDocument,
+                    onFindReplace = { showFindReplace = true }
+                )
+            }
         }
 
     if (showFindReplace && activeTab != null) {
         FindReplaceDialog(
             initialText = activeTab.text,
+            onReplace = { newText ->
+                viewModel.replaceActiveText(newText)
+                showFindReplace = false
+            },
             onDismiss = { showFindReplace = false }
         )
     }
@@ -522,6 +587,21 @@ fun EditorScreen(
             }
         )
     }
+
+    if (showSnippetDialog && activeTab != null) {
+        SnippetDialog(
+            fileName = activeTab.name,
+            onInsert = { code ->
+                if (activeEditor != null) {
+                    activeEditor?.insertText(code, code.length)
+                } else {
+                    viewModel.insertAtActiveCursor(code)
+                }
+                showSnippetDialog = false
+            },
+            onDismiss = { showSnippetDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -534,11 +614,13 @@ private fun EditorTabItem(
 ) {
     val bg = if (selected) Color(0xFF1E1E1E) else Color(0xFF2D2D2D)
     val fg = if (selected) Color.White else Color(0xFF9D9D9D)
+    val icon = fileTabIcon(name)
+    val iconColor = fileTabIconColor(name)
     Row(
         Modifier
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 4.dp),
+            .padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (dirty) {
@@ -549,6 +631,13 @@ private fun EditorTabItem(
             )
             Spacer(Modifier.width(4.dp))
         }
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(6.dp))
         Text(name, color = fg, fontSize = 12.sp, modifier = Modifier.padding(vertical = 10.dp))
         Spacer(Modifier.width(6.dp))
         IconButton(onClick = onClose, modifier = Modifier.size(20.dp)) {
@@ -559,6 +648,33 @@ private fun EditorTabItem(
             )
         }
     }
+}
+
+private fun fileTabIcon(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+    "kt", "kts", "java", "py", "js", "ts", "jsx", "tsx", "c", "cpp", "rs", "go" -> Icons.Default.Code
+    "html", "htm" -> Icons.Default.Language
+    "css", "scss" -> Icons.Default.Palette
+    "json", "xml", "yaml", "yml" -> Icons.Default.DataObject
+    "md" -> Icons.Default.Article
+    "sh", "bash", "ps1" -> Icons.Default.Terminal
+    else -> Icons.Default.Description
+}
+
+private fun fileTabIconColor(name: String) = when (name.substringAfterLast('.', "").lowercase()) {
+    "kt", "kts" -> Color(0xFF7B68EE)
+    "java" -> Color(0xFFFF6B35)
+    "py" -> Color(0xFF3572A5)
+    "js", "jsx" -> Color(0xFFF1E05A)
+    "ts", "tsx" -> Color(0xFF2B7489)
+    "html", "htm" -> Color(0xFFE34C26)
+    "css", "scss" -> Color(0xFF563D7C)
+    "json" -> Color(0xFFCBCB41)
+    "md" -> Color(0xFF888888)
+    "sh", "bash" -> Color(0xFF89E051)
+    "rs" -> Color(0xFFDE4B00)
+    "go" -> Color(0xFF00ACD7)
+    "cpp", "c" -> Color(0xFFF34B7D)
+    else -> Color(0xFF9D9D9D)
 }
 
 @Composable
@@ -608,17 +724,23 @@ private fun EditorStatusBar(
             Text(tab?.name ?: "", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         }
         if (tab != null) {
+            val sizeStr = remember(tab.text) {
+                val bytes = tab.text.toByteArray(Charsets.UTF_8).size
+                if (bytes < 1024) "$bytes B" else String.format("%.1f KB", bytes / 1024f)
+            }
+            val lineCount = remember(tab.text) { tab.text.lines().size }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Ln ${tab.cursorLine}, Col ${tab.cursorCol}",
+                    "Ln ${tab.cursorLine}/${lineCount}, Col ${tab.cursorCol}",
                     color = Color.White,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.clickable(onClick = onFindReplace)
                 )
+                Text(sizeStr, color = Color(0xFFC8E6C9), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 Text("UTF-8", color = Color.White, fontSize = 11.sp)
                 Text(languageLabel(tab.name), color = Color.White, fontSize = 11.sp)
             }
@@ -702,7 +824,11 @@ private fun languageLabel(fileName: String): String {
 }
 
 @Composable
-private fun FindReplaceDialog(initialText: String, onDismiss: () -> Unit) {
+private fun FindReplaceDialog(
+    initialText: String,
+    onReplace: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
     var findText by remember { mutableStateOf("") }
     var replaceText by remember { mutableStateOf("") }
     var useRegex by remember { mutableStateOf(false) }
@@ -722,6 +848,15 @@ private fun FindReplaceDialog(initialText: String, onDismiss: () -> Unit) {
                 count
             }
         }.getOrDefault(0)
+    }
+
+    fun executeReplace() {
+        if (findText.isEmpty()) return
+        val updated = runCatching {
+            if (useRegex) initialText.replace(Regex(findText), replaceText)
+            else initialText.replace(findText, replaceText)
+        }.getOrDefault(initialText)
+        onReplace(updated)
     }
 
     AlertDialog(
@@ -753,7 +888,14 @@ private fun FindReplaceDialog(initialText: String, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { Button(onDismiss) { Text("Replace All") } },
+        confirmButton = {
+            Button(
+                onClick = ::executeReplace,
+                enabled = findText.isNotBlank() && matchCount > 0
+            ) {
+                Text("Replace All ($matchCount)")
+            }
+        },
         dismissButton = { TextButton(onDismiss) { Text("Close") } }
     )
 }
@@ -1079,7 +1221,16 @@ private fun getLanguageKeywords(ext: String): List<String> {
             "break", "continue", "try", "except", "finally", "with", "as", "lambda", "yield",
             "global", "nonlocal", "assert", "pass", "raise", "print", "input", "len", "range",
             "enumerate", "zip", "isinstance", "str", "int", "float", "bool", "list", "dict",
-            "set", "tuple", "open", "True", "False", "None", "self"
+            "set", "tuple", "open", "True", "False", "None", "self", "append", "extend",
+            "insert", "pop", "remove", "clear", "index", "count", "sort", "reverse", "copy",
+            "keys", "values", "items", "get", "update", "split", "join", "replace", "strip",
+            "format", "startswith", "endswith", "find", "lower", "upper", "title",
+            "tkinter", "turtle", "Tk", "Label", "Button", "Entry", "Text", "Canvas", "Frame",
+            "Checkbutton", "Radiobutton", "Scale", "Scrollbar", "Listbox", "StringVar",
+            "IntVar", "BooleanVar", "pack", "grid", "place", "mainloop", "destroy", "config",
+            "configure", "create_line", "create_rectangle", "create_oval", "create_text",
+            "Turtle", "forward", "backward", "right", "left", "penup", "pendown", "circle",
+            "color", "begin_fill", "end_fill", "speed", "done", "matplotlib", "pyplot", "plt"
         )
         "java" -> listOf(
             "public", "private", "protected", "static", "final", "class", "interface", "extends",
@@ -1148,5 +1299,98 @@ private fun getLanguageKeywords(ext: String): List<String> {
             "HAVING", "LIMIT", "DISTINCT", "AS", "AND", "OR", "NOT", "IN", "IS", "NULL", "LIKE"
         )
         else -> emptyList()
+    }
+}
+
+@Composable
+private fun SnippetDialog(
+    fileName: String,
+    onInsert: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val snippets = remember(fileName) { getLanguageSnippets(fileName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.ContentPaste, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Code Snippets (${languageLabel(fileName)})", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(snippets.size) { idx ->
+                    val (label, code) = snippets[idx]
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onInsert(code) }
+                    ) {
+                        Column(Modifier.padding(10.dp)) {
+                            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                code.trimEnd(),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+private fun getLanguageSnippets(fileName: String): List<Pair<String, String>> {
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "py" -> listOf(
+            "Tkinter GUI Window" to "import tkinter as tk\n\nroot = tk.Tk()\nroot.title(\"My App\")\n\nlbl = tk.Label(root, text=\"Hello PocketIDE!\", font=(\"Arial\", 14))\nlbl.pack(pady=10)\n\nbtn = tk.Button(root, text=\"Click Me\", bg=\"#4CAF50\", fg=\"white\", command=lambda: print(\"Clicked!\"))\nbtn.pack(pady=5)\n\nroot.mainloop()\n",
+            "Turtle Graphics Art" to "import turtle\n\nt = turtle.Turtle()\nt.speed(3)\nt.color(\"purple\")\nfor _ in range(36):\n    t.forward(100)\n    t.right(170)\nturtle.done()\n",
+            "Matplotlib Plot" to "import matplotlib.pyplot as plt\n\nplt.figure(figsize=(6, 4))\nplt.plot([1, 2, 3, 4], [10, 20, 25, 30], 'b-o')\nplt.title(\"Performance\")\nplt.show()\n",
+            "Function Definition" to "def calculate(val: int) -> int:\n    \"\"\"Docstring description.\"\"\"\n    return val * 2\n",
+            "Class Definition" to "class Item:\n    def __init__(self, name: str, price: float):\n        self.name = name\n        self.price = price\n\n    def __repr__(self):\n        return f\"{self.name}: \${self.price}\"\n",
+            "Main Guard" to "def main():\n    print(\"Running main program...\")\n\nif __name__ == \"__main__\":\n    main()\n",
+            "For Loop with enumerate" to "for i, item in enumerate(items):\n    print(i, item)\n",
+            "Try / Except Block" to "try:\n    # code that may fail\n    result = 10 / 2\nexcept Exception as e:\n    print(f\"Error occurred: {e}\")\n"
+        )
+        "js", "ts", "jsx", "tsx" -> listOf(
+            "Function" to "function performTask(data) {\n    return data;\n}\n",
+            "Arrow Function" to "const sum = (a, b) => a + b;\n",
+            "Async Fetch Function" to "async function loadData(url) {\n    try {\n        const response = await fetch(url);\n        const data = await response.json();\n        return data;\n    } catch (err) {\n        console.error(\"Fetch failed:\", err);\n    }\n}\n",
+            "Console Log" to "console.log(\"Debug output:\", value);\n",
+            "DOM Event Listener" to "document.getElementById(\"btn\")?.addEventListener(\"click\", () => {\n    alert(\"Clicked!\");\n});\n"
+        )
+        "java" -> listOf(
+            "Main Method" to "public static void main(String[] args) {\n    System.out.println(\"Hello, World!\");\n}\n",
+            "Class Definition" to "public class Model {\n    private String name;\n\n    public Model(String name) {\n        this.name = name;\n    }\n\n    public String getName() {\n        return name;\n    }\n}\n",
+            "For Loop" to "for (int i = 0; i < 10; i++) {\n    System.out.println(i);\n}\n"
+        )
+        "c", "cpp", "cc", "cxx" -> listOf(
+            "Main Function" to "int main(int argc, char* argv[]) {\n    printf(\"Hello, World!\\n\");\n    return 0;\n}\n",
+            "For Loop" to "for (int i = 0; i < 10; i++) {\n    printf(\"%d\\n\", i);\n}\n",
+            "Struct Definition" to "typedef struct {\n    int id;\n    char name[64];\n} User;\n"
+        )
+        "html", "htm" -> listOf(
+            "HTML5 Skeleton" to "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>Document</title>\n</head>\n<body>\n    <h1>Hello World</h1>\n</body>\n</html>\n",
+            "Button with Script" to "<button onclick=\"alert('Hello!')\">Click Me</button>\n",
+            "Centered Card" to "<div style=\"display:flex; justify-content:center; align-items:center; min-height:100vh;\">\n    <div style=\"padding:20px; border-radius:10px; box-shadow:0 4px 12px rgba(0,0,0,0.2);\">\n        <h2>Card Title</h2>\n    </div>\n</div>\n"
+        )
+        else -> listOf(
+            "Comment Header" to "# ========================================\n# Section Title\n# ========================================\n"
+        )
     }
 }

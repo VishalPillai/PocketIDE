@@ -46,7 +46,7 @@ class EditorViewModel(private val store: WorkspaceStore) : ViewModel() {
                 tabs = tabs + tab
                 activeIndex = tabs.lastIndex
             }
-            store.setLastFile(uri)
+            store.addRecentFile(name, uri)
         }
     }
 

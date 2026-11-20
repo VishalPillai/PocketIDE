@@ -8,16 +8,52 @@ import os
 import builtins
 from pathlib import Path
 
+from pocketide_gui_bridge import reset_bridge, get_current_bridge
 
-import contextlib
-import io
-import runpy
-import tempfile
-import traceback
-import sys
-import os
-import builtins
-from pathlib import Path
+
+def _patch_matplotlib_if_needed():
+    if "matplotlib" in sys.modules:
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            if "matplotlib.pyplot" in sys.modules:
+                import matplotlib.pyplot as plt
+                figs = [plt.figure(num) for num in plt.get_fignums()]
+                if figs:
+                    import base64
+                    from pocketide_gui_bridge import get_current_bridge, notify_gui_ready
+                    img_htmls = []
+                    for fig in figs:
+                        buf = io.BytesIO()
+                        fig.savefig(buf, format='png', bbox_inches='tight', dpi=150)
+                        buf.seek(0)
+                        b64 = base64.b64encode(buf.read()).decode('utf-8')
+                        img_htmls.append(f'<div style="text-align:center;margin:16px 0;"><img src="data:image/png;base64,{b64}" style="max-width:100%;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,0.3);"></div>')
+
+                    html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Matplotlib Plot - PocketIDE</title>
+<style>
+body {{ background: #181818; color: #fff; font-family: -apple-system, sans-serif; padding: 16px; margin: 0; }}
+.header {{ display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #333; padding-bottom: 8px; margin-bottom: 16px; }}
+h2 {{ font-size: 16px; color: #4CAF50; margin: 0; }}
+</style>
+</head>
+<body>
+<div class="header">
+    <h2>📊 Matplotlib Plot</h2>
+</div>
+{"".join(img_htmls)}
+</body>
+</html>"""
+                    bridge = get_current_bridge()
+                    bridge.register_matplotlib(html)
+                    notify_gui_ready(html, "Matplotlib Plot")
+                    plt.close('all')
+        except Exception:
+            pass
 
 
 class LiveOutputStream(io.TextIOBase):
@@ -114,9 +150,17 @@ def run_source(source, callback=None, stdin_input=""):
 
     orig_stdin = sys.stdin
 
+    bridge = reset_bridge(callback)
+
     try:
         builtins.input = live_input
         sys.stdin = stdin_stream
+
+        # Ensure base python dir is in sys.path so tkinter and turtle can be imported
+        curr_dir = Path(__file__).resolve().parent
+        if str(curr_dir) not in sys.path:
+            sys.path.insert(0, str(curr_dir))
+
         if os.name == "nt":
             work_dir = Path(tempfile.gettempdir()) / "pocketide_python_exec"
         else:
@@ -132,6 +176,8 @@ def run_source(source, callback=None, stdin_input=""):
 
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             runpy.run_path(str(path), run_name="__main__")
+
+        _patch_matplotlib_if_needed()
         exit_code = 0
     except SystemExit as e:
         exit_code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
@@ -144,5 +190,18 @@ def run_source(source, callback=None, stdin_input=""):
         if path is not None:
             path.unlink(missing_ok=True)
 
-    return {"stdout": stdout.getvalue(), "stderr": stderr.getvalue(), "exit_code": exit_code}
+    # Check if a GUI was created
+    is_gui = False
+    html_content = ""
+    if bridge.root_window is not None or bridge.turtle_data is not None or bridge.matplotlib_html is not None:
+        is_gui = True
+        html_content = bridge.generate_html(live_mode=False)
+
+    return {
+        "stdout": stdout.getvalue(),
+        "stderr": stderr.getvalue(),
+        "exit_code": exit_code,
+        "is_gui": is_gui,
+        "html_content": html_content
+    }
 

@@ -16,6 +16,7 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
     val sidebarPositionState: MutableState<String> = mutableStateOf(store.sidebarPosition)
     val symbolBarModeState: MutableState<String> = mutableStateOf(store.symbolBarMode)
     val showStatusBarState: MutableState<Boolean> = mutableStateOf(store.showStatusBar)
+    val showLineNumbersState: MutableState<Boolean> = mutableStateOf(store.showLineNumbers)
     val fontSizeState: MutableFloatState = mutableFloatStateOf(store.fontSize)
     val softWrapState: MutableState<Boolean> = mutableStateOf(store.softWrap)
     val tabWidthState: MutableIntState = mutableIntStateOf(store.tabWidth)
@@ -39,6 +40,7 @@ class SettingsViewModel(private val store: SettingsStore) : ViewModel() {
     fun setSidebarPosition(v: String) { sidebarPositionState.value = v; store.sidebarPosition = v }
     fun setSymbolBarMode(v: String) { symbolBarModeState.value = v; store.symbolBarMode = v }
     fun setShowStatusBar(v: Boolean) { showStatusBarState.value = v; store.showStatusBar = v }
+    fun setShowLineNumbers(v: Boolean) { showLineNumbersState.value = v; store.showLineNumbers = v }
     fun setFontSize(v: Float) { fontSizeState.floatValue = v; store.fontSize = v }
     fun setSoftWrap(v: Boolean) { softWrapState.value = v; store.softWrap = v }
     fun setTabWidth(v: Int) { tabWidthState.intValue = v; store.tabWidth = v }

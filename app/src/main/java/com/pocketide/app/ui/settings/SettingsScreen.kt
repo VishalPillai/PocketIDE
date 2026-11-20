@@ -52,6 +52,7 @@ fun SettingsScreen(
     val sidebarPosition by settingsVm.sidebarPositionState
     val symbolBarMode by settingsVm.symbolBarModeState
     val showStatusBar by settingsVm.showStatusBarState
+    val showLineNumbers by settingsVm.showLineNumbersState
     val fontSize by settingsVm.fontSizeState
     val softWrap by settingsVm.softWrapState
     val tabWidth by settingsVm.tabWidthState
@@ -123,6 +124,12 @@ fun SettingsScreen(
         item {
             SettingRow("Status bar") {
                 Switch(checked = showStatusBar, onCheckedChange = { settingsVm.setShowStatusBar(it) })
+            }
+        }
+
+        item {
+            SettingRow("Line numbers") {
+                Switch(checked = showLineNumbers, onCheckedChange = { settingsVm.setShowLineNumbers(it) })
             }
         }
 

@@ -32,7 +32,8 @@ data class ExecutionResult(
 open class LiveRunnerCallback(
     val onStdoutChunk: (String) -> Unit = {},
     val onStderrChunk: (String) -> Unit = {},
-    val onInputNeeded: (String) -> String = { "" }
+    val onInputNeeded: (String) -> String = { "" },
+    val onGuiChunk: (String, String) -> Unit = { _, _ -> }
 ) {
     open fun onStdout(text: String) {
         onStdoutChunk(text)
@@ -44,6 +45,10 @@ open class LiveRunnerCallback(
 
     open fun onInputRequest(prompt: String): String {
         return onInputNeeded(prompt)
+    }
+
+    open fun onGui(urlOrHtml: String, title: String) {
+        onGuiChunk(urlOrHtml, title)
     }
 }
 
@@ -469,11 +474,15 @@ object CodeRunner {
                 val stdout = map["stdout"]?.toString().orEmpty()
                 val stderr = map["stderr"]?.toString().orEmpty()
                 val code = map["exit_code"]?.toInt() ?: 0
+                val isGui = map["is_gui"]?.toBoolean() ?: false
+                val htmlContent = map["html_content"]?.toString().orEmpty()
                 res = ExecutionResult(
-                    title = "Python 3 - $fileName",
+                    title = if (isGui) "Python GUI - $fileName" else "Python 3 - $fileName",
                     output = stdout,
                     error = stderr,
-                    exitCode = code
+                    exitCode = code,
+                    isHtmlPreview = isGui,
+                    htmlContent = htmlContent
                 )
             }
             res.copy(durationMs = duration)

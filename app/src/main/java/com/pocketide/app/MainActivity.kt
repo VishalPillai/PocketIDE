@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,7 +106,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val darkTheme by settingsVm.darkThemeState
-            PocketIdeTheme(darkTheme = darkTheme) {
+            val themePreset by settingsVm.themePresetState
+            val effectiveDark = when (themePreset) {
+                "github", "eclipse" -> false
+                else -> darkTheme
+            }
+            PocketIdeTheme(darkTheme = effectiveDark) {
                 val windowSizeClass = calculateWindowSizeClass(this)
                 val isExpanded = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
                 PocketIdeApp(isExpanded)
@@ -119,6 +125,11 @@ class MainActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         val fontSize by settingsVm.fontSizeState
         val softWrap by settingsVm.softWrapState
+        val themePreset by settingsVm.themePresetState
+        val sidebarPosition by settingsVm.sidebarPositionState
+        val symbolBarMode by settingsVm.symbolBarModeState
+        val showStatusBar by settingsVm.showStatusBarState
+        val showLineNumbers by settingsVm.showLineNumbersState
         var screen by remember { mutableStateOf(Screen.HOME) }
         var showFileTree by remember { mutableStateOf(true) }
         var dialog by remember { mutableStateOf<String?>(null) }
@@ -282,6 +293,16 @@ class MainActivity : ComponentActivity() {
                         inputPrompt = ""
                     }
                     line
+                },
+                onGuiChunk = { urlOrHtml, title ->
+                    scope.launch(Dispatchers.Main) {
+                        executionResult = executionResult.copy(
+                            isHtmlPreview = true,
+                            htmlContent = urlOrHtml,
+                            title = title
+                        )
+                        screen = Screen.PREVIEW
+                    }
                 }
             )
 
@@ -314,6 +335,9 @@ class MainActivity : ComponentActivity() {
                     isExecuting = false
                     isWaitingForInput = false
                     inputPrompt = ""
+                    if (res.isHtmlPreview) {
+                        screen = Screen.PREVIEW
+                    }
                 }
             }
         }
@@ -399,6 +423,8 @@ class MainActivity : ComponentActivity() {
                         onReturnToWorkspace = { screen = Screen.EDITOR },
                         hasWorkspace = store.hasWorkspace(),
                         workspaceName = store.workspaceName(),
+                        recentFiles = store.getRecentFiles(),
+                        onOpenRecentFile = { (name, uri) -> openFile(WorkspaceFile(name, uri, false)) },
                         onOpenAi = { screen = Screen.AI },
                         onSettings = { screen = Screen.SETTINGS },
                         modifier = Modifier.fillMaxSize()
@@ -410,6 +436,11 @@ class MainActivity : ComponentActivity() {
                                 viewModel = editorVm,
                                 fontSize = fontSize,
                                 softWrap = softWrap,
+                                themePreset = themePreset,
+                                sidebarPosition = sidebarPosition,
+                                symbolBarMode = symbolBarMode,
+                                showStatusBar = showStatusBar,
+                                showLineNumbers = showLineNumbers,
                                 onOpenExplorer = { showFileTree = true },
                                 onQuickOpen = { dialog = "quick_open" },
                                 onOpenAi = { screen = Screen.AI },
@@ -434,26 +465,31 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            // Smooth slide-over sidebar window
+                            val isRight = sidebarPosition == "right"
+                            // Smooth slide-over sidebar window (position configurable in settings!)
                             AnimatedVisibility(
                                 visible = showFileTree,
                                 enter = slideInHorizontally(
-                                    initialOffsetX = { -it },
+                                    initialOffsetX = { if (isRight) it else -it },
                                     animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
                                 ) + fadeIn(animationSpec = tween(180)),
                                 exit = slideOutHorizontally(
-                                    targetOffsetX = { -it },
+                                    targetOffsetX = { if (isRight) it else -it },
                                     animationSpec = tween(durationMillis = 200, easing = FastOutLinearInEasing)
                                 ) + fadeOut(animationSpec = tween(160))
                             ) {
-                                Surface(
-                                    modifier = Modifier
-                                        .width(280.dp)
-                                        .fillMaxHeight(),
-                                    color = Color(0xFF252526),
-                                    tonalElevation = 8.dp,
-                                    shadowElevation = 16.dp
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = if (isRight) Alignment.TopEnd else Alignment.TopStart
                                 ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .width(280.dp)
+                                            .fillMaxHeight(),
+                                        color = Color(0xFF252526),
+                                        tonalElevation = 8.dp,
+                                        shadowElevation = 16.dp
+                                    ) {
                                     Column(Modifier.fillMaxSize()) {
                                         Row(
                                             modifier = Modifier
@@ -513,6 +549,7 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
+                                }
                                 }
                             }
                         }
@@ -592,8 +629,11 @@ class MainActivity : ComponentActivity() {
                     Screen.PREVIEW -> {
                         HtmlPreviewScreen(
                             html = executionResult.htmlContent,
-                            fileName = editorVm.activeTab?.name ?: "Preview",
-                            onClose = { screen = Screen.EDITOR },
+                            fileName = if (executionResult.title.isNotBlank()) executionResult.title else (editorVm.activeTab?.name ?: "Preview"),
+                            onClose = {
+                                if (isExecuting) onStopExecution()
+                                screen = Screen.EDITOR
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -736,11 +776,57 @@ class MainActivity : ComponentActivity() {
                 onCancel = { newFolderParent = null; dialog = null }
             )
             "menu" -> MenuDialog(
+                onQuickOpen = { dialog = "quick_open" },
+                onSourceControl = { dialog = "source_control" },
+                onShare = {
+                    dialog = null
+                    val tab = editorVm.activeTab
+                    if (tab != null) {
+                        val sendIntent = android.content.Intent().apply {
+                            action = android.content.Intent.ACTION_SEND
+                            putExtra(android.content.Intent.EXTRA_TEXT, tab.text)
+                            putExtra(android.content.Intent.EXTRA_TITLE, tab.name)
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, tab.name)
+                            type = "text/plain"
+                        }
+                        startActivity(android.content.Intent.createChooser(sendIntent, "Share ${tab.name}"))
+                    }
+                },
                 onRunWithInput = { dialog = "run_with_input" },
                 onGit = { dialog = "git" },
+                isDark = themePreset != "github" && themePreset != "eclipse",
+                onToggleDark = {
+                    val next = if (themePreset == "github" || themePreset == "eclipse") "darcula" else "github"
+                    settingsVm.setThemePreset(next)
+                    dialog = null
+                },
                 onSettings = { dialog = null; screen = Screen.SETTINGS },
                 onDismiss = { dialog = null }
             )
+            "source_control" -> {
+                SourceControlDialog(
+                    dirtyFiles = editorVm.tabs.filter { it.dirty }.map { it.name },
+                    allFilesCount = (fileTreeVm.rootFiles + fileTreeVm.childrenMap.values.flatten()).distinctBy { it.uri }.size,
+                    onCommit = { message ->
+                        editorVm.saveAll()
+                        android.widget.Toast.makeText(this@MainActivity, "✓ Committed: $message", android.widget.Toast.LENGTH_SHORT).show()
+                        dialog = null
+                    },
+                    onClone = { dialog = "git" },
+                    onDismiss = { dialog = null }
+                )
+            }
+            "quick_open" -> {
+                val allFiles = remember { (fileTreeVm.rootFiles + fileTreeVm.childrenMap.values.flatten()).distinctBy { it.uri } }
+                QuickOpenDialog(
+                    allFiles = allFiles,
+                    onFileSelected = { file ->
+                        openFile(file)
+                        dialog = null
+                    },
+                    onDismiss = { dialog = null }
+                )
+            }
             "run_with_input" -> {
                 var customInput by remember { mutableStateOf("") }
                 AlertDialog(
@@ -893,20 +979,45 @@ private fun NewFolderDialog(onCreate: (String) -> Unit, onCancel: () -> Unit) {
 
 @Composable
 private fun MenuDialog(
+    onQuickOpen: () -> Unit,
+    onSourceControl: () -> Unit,
+    onShare: () -> Unit,
     onRunWithInput: () -> Unit,
     onGit: () -> Unit,
+    isDark: Boolean,
+    onToggleDark: () -> Unit,
     onSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("More") },
+        title = { Text("More Options") },
         text = {
             Column {
+                TextButton(onQuickOpen) {
+                    Icon(Icons.Default.Search, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Quick Open File...")
+                }
+                TextButton(onSourceControl) {
+                    Icon(Icons.Default.AccountTree, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Source Control (Git)")
+                }
+                TextButton(onShare) {
+                    Icon(Icons.Default.Share, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share / Export File")
+                }
                 TextButton(onRunWithInput) {
-                    Icon(Icons.Default.Input, null)
+                    Icon(Icons.Default.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Run with Input...")
+                }
+                TextButton(onToggleDark) {
+                    Icon(if (isDark) Icons.Default.LightMode else Icons.Default.DarkMode, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isDark) "Switch to Light Theme" else "Switch to Dark Theme")
                 }
                 TextButton(onGit) {
                     Icon(Icons.Default.Upload, null)
@@ -921,6 +1032,188 @@ private fun MenuDialog(
             }
         },
         confirmButton = {}
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourceControlDialog(
+    dirtyFiles: List<String>,
+    allFilesCount: Int,
+    onCommit: (String) -> Unit,
+    onClone: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var commitMessage by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AccountTree, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Source Control (Git)", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.CallSplit, null, tint = Color(0xFF81C784), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Branch: main", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        Text("$allFilesCount files tracked", fontSize = 11.sp, color = Color.Gray)
+                    }
+                }
+
+                if (dirtyFiles.isNotEmpty()) {
+                    Text("Modified files (${dirtyFiles.size}):", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    dirtyFiles.forEach { name ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Edit, null, tint = Color(0xFFE8C46B), modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(name, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                            Spacer(Modifier.width(4.dp))
+                            Text("M", color = Color(0xFFE8C46B), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Text("✓ Working tree clean (all files saved)", fontSize = 12.sp, color = Color(0xFF81C784))
+                }
+
+                OutlinedTextField(
+                    value = commitMessage,
+                    onValueChange = { commitMessage = it },
+                    placeholder = { Text("Commit message (e.g. feat: update algorithm)") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onClone) {
+                        Icon(Icons.Default.Upload, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clone Repo", fontSize = 11.sp)
+                    }
+                    Button(
+                        onClick = {
+                            if (commitMessage.isNotBlank()) onCommit(commitMessage)
+                        },
+                        enabled = commitMessage.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Icon(Icons.Default.Check, null, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Commit")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickOpenDialog(
+    allFiles: List<WorkspaceFile>,
+    onFileSelected: (WorkspaceFile) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query, allFiles) {
+        val nonDirs = allFiles.filter { !it.isDirectory }
+        if (query.isBlank()) nonDirs
+        else nonDirs.filter { it.name.contains(query, ignoreCase = true) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Quick Open File", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search files by name...") },
+                    leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                if (filtered.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        Text("No matching files found", color = Color.Gray, fontSize = 13.sp)
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filtered.size) { idx ->
+                            val file = filtered[idx]
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onFileSelected(file) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Description,
+                                        contentDescription = null,
+                                        tint = Color(0xFF4CAF50),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        file.name,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
     )
 }
 

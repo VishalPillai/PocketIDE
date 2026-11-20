@@ -24,6 +24,8 @@ fun HomeScreen(
     onReturnToWorkspace: () -> Unit,
     hasWorkspace: Boolean,
     workspaceName: String,
+    recentFiles: List<Pair<String, android.net.Uri>> = emptyList(),
+    onOpenRecentFile: (Pair<String, android.net.Uri>) -> Unit = {},
     onOpenAi: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -135,6 +137,45 @@ fun HomeScreen(
                             contentDescription = "Resume",
                             tint = Color(0xFF81C784)
                         )
+                    }
+                }
+            }
+        }
+
+        if (recentFiles.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Recent Files", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        recentFiles.forEach { (name, uri) ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clickable { onOpenRecentFile(Pair(name, uri)) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Description, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(name, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Default.ChevronRight, null, tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
                     }
                 }
             }

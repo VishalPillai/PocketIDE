@@ -26,6 +26,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("show_status_bar", true)
         set(v) = prefs.edit().putBoolean("show_status_bar", v).apply()
 
+    var showLineNumbers: Boolean
+        get() = prefs.getBoolean("show_line_numbers", true)
+        set(v) = prefs.edit().putBoolean("show_line_numbers", v).apply()
+
     var fontSize: Float
         get() = prefs.getFloat("font_size", 14f)
         set(v) = prefs.edit().putFloat("font_size", v).apply()
