@@ -157,6 +157,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        BackHandler(enabled = screen != Screen.HOME || showFileTree || dialog != null) {
+            when {
+                dialog != null -> dialog = null
+                showFileTree -> showFileTree = false
+                screen == Screen.SETTINGS || screen == Screen.AI -> {
+                    screen = if (editorVm.tabs.isNotEmpty()) Screen.EDITOR else Screen.HOME
+                }
+                screen == Screen.TERMINAL || screen == Screen.PREVIEW -> {
+                    screen = Screen.EDITOR
+                }
+                screen == Screen.EDITOR -> {
+                    screen = Screen.HOME
+                }
+            }
+        }
+
         fun openFile(file: WorkspaceFile) {
             if (file.isDirectory) return
             editorVm.openFile(file.uri, file.name)
@@ -382,7 +398,7 @@ class MainActivity : ComponentActivity() {
                         navigationIcon = {
                             if (screen != Screen.HOME) {
                                 IconButton({
-                                    screen = if (screen == Screen.TERMINAL || screen == Screen.PREVIEW) Screen.EDITOR else Screen.HOME
+                                    screen = if (screen == Screen.TERMINAL || screen == Screen.PREVIEW || ((screen == Screen.SETTINGS || screen == Screen.AI) && editorVm.tabs.isNotEmpty())) Screen.EDITOR else Screen.HOME
                                 }) {
                                     Icon(Icons.Default.ArrowBack, "Back")
                                 }
