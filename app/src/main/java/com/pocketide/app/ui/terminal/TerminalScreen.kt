@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ fun TerminalScreen(
     onStop: () -> Unit = {},
     onSendInput: (String) -> Unit = {},
     onClear: () -> Unit = {},
+    onOpenPreview: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -244,6 +246,21 @@ fun TerminalScreen(
             }
             Spacer(Modifier.width(4.dp))
 
+            if (result.isHtmlPreview) {
+                IconButton(
+                    onClick = onOpenPreview,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Palette,
+                        contentDescription = "View Graphics",
+                        tint = Color(0xFF81C784),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+
             // Close button
             IconButton(
                 onClick = onClose,
@@ -311,6 +328,30 @@ fun TerminalScreen(
                     .verticalScroll(scrollState)
                     .padding(16.dp)
             ) {
+                if (result.isHtmlPreview) {
+                    Surface(
+                        color = Color(0xFF1B3B1E),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                            .clickable(onClick = onOpenPreview)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Palette, null, tint = Color(0xFF81C784), modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("🐢 Graphics / Canvas Ready", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Tap here to view interactive canvas window", color = Color(0xFFA5D6A7), fontSize = 11.sp)
+                            }
+                            Icon(Icons.Default.ArrowForward, null, tint = Color(0xFF81C784), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
                 val displayOutput = if (searchQuery.isBlank()) {
                     result.output
                 } else {

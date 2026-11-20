@@ -304,14 +304,18 @@ body {{
     display: flex;
     justify-content: center;
     align-items: center;
-    overflow: auto;
+    overflow: hidden;
     background: #121212;
     position: relative;
+    padding: 8px;
 }}
 canvas {{
     background: #ffffff;
     box-shadow: 0 4px 20px rgba(0,0,0,0.5);
-    border-radius: 4px;
+    border-radius: 8px;
+    max-width: 96vw;
+    max-height: 80vh;
+    object-fit: contain;
 }}
 #status {{
     color: #888;
@@ -329,7 +333,7 @@ canvas {{
     <span id="status">Ready</span>
 </div>
 <div id="canvas-container">
-    <canvas id="turtleCanvas" width="800" height="800"></canvas>
+    <canvas id="turtleCanvas" width="600" height="600"></canvas>
 </div>
 <script>
 const data = {data_json};
@@ -341,11 +345,17 @@ let animIndex = 0;
 let animTimer = null;
 let instant = false;
 
-// Resize canvas if requested in turtle data
-if (data.width && data.height) {{
-    canvas.width = data.width;
-    canvas.height = data.height;
+// Compute scale so drawing fits on screen
+const commands = data.commands || [];
+let minX = 0, maxX = 0, minY = 0, maxY = 0;
+for (const cmd of commands) {{
+    if (cmd.x !== undefined) {{ minX = Math.min(minX, cmd.x); maxX = Math.max(maxX, cmd.x); }}
+    if (cmd.x1 !== undefined) {{ minX = Math.min(minX, cmd.x1, cmd.x2); maxX = Math.max(maxX, cmd.x1, cmd.x2); }}
+    if (cmd.y !== undefined) {{ minY = Math.min(minY, cmd.y); maxY = Math.max(maxY, cmd.y); }}
+    if (cmd.y1 !== undefined) {{ minY = Math.min(minY, cmd.y1, cmd.y2); maxY = Math.max(maxY, cmd.y1, cmd.y2); }}
 }}
+const maxBound = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY), 50);
+const scale = Math.min(1.0, (canvas.width * 0.42) / maxBound);
 
 function restartAnimation() {{
     if (animTimer) clearTimeout(animTimer);
@@ -372,10 +382,9 @@ function render(animate = true) {{
     const cx = canvas.width / 2;
     const cy = canvas.height / 2;
 
-    const commands = data.commands || [];
     if (instant || !animate) {{
         for (let i = 0; i < commands.length; i++) {{
-            executeCommand(commands[i], cx, cy);
+            executeCommand(commands[i], cx, cy, scale);
         }}
         status.textContent = 'Completed (' + commands.length + ' steps)';
         return;
@@ -383,13 +392,13 @@ function render(animate = true) {{
 
     status.textContent = 'Drawing...';
     function step() {{
-        const batch = Math.max(1, Math.floor(commands.length / 100));
+        const batch = Math.max(1, Math.floor(commands.length / 80));
         for (let b = 0; b < batch && animIndex < commands.length; b++) {{
-            executeCommand(commands[animIndex], cx, cy);
+            executeCommand(commands[animIndex], cx, cy, scale);
             animIndex++;
         }}
         if (animIndex < commands.length) {{
-            animTimer = setTimeout(step, 10);
+            animTimer = setTimeout(step, 8);
         }} else {{
             status.textContent = 'Completed (' + commands.length + ' steps)';
         }}
@@ -397,23 +406,23 @@ function render(animate = true) {{
     step();
 }}
 
-function executeCommand(cmd, cx, cy) {{
+function executeCommand(cmd, cx, cy, s) {{
     switch (cmd.op) {{
         case 'line':
             ctx.beginPath();
-            ctx.moveTo(cx + cmd.x1, cy - cmd.y1);
-            ctx.lineTo(cx + cmd.x2, cy - cmd.y2);
+            ctx.moveTo(cx + cmd.x1 * s, cy - cmd.y1 * s);
+            ctx.lineTo(cx + cmd.x2 * s, cy - cmd.y2 * s);
             ctx.strokeStyle = cmd.color || '#000';
-            ctx.lineWidth = cmd.width || 1;
+            ctx.lineWidth = Math.max(1, (cmd.width || 1) * s);
             ctx.lineCap = 'round';
             ctx.stroke();
             break;
         case 'polygon':
             ctx.beginPath();
             if (cmd.points && cmd.points.length > 0) {{
-                ctx.moveTo(cx + cmd.points[0][0], cy - cmd.points[0][1]);
+                ctx.moveTo(cx + cmd.points[0][0] * s, cy - cmd.points[0][1] * s);
                 for (let i = 1; i < cmd.points.length; i++) {{
-                    ctx.lineTo(cx + cmd.points[i][0], cy - cmd.points[i][1]);
+                    ctx.lineTo(cx + cmd.points[i][0] * s, cy - cmd.points[i][1] * s);
                 }}
             }}
             ctx.closePath();
@@ -423,31 +432,31 @@ function executeCommand(cmd, cx, cy) {{
             }}
             if (cmd.outline) {{
                 ctx.strokeStyle = cmd.outline;
-                ctx.lineWidth = cmd.width || 1;
+                ctx.lineWidth = Math.max(1, (cmd.width || 1) * s);
                 ctx.stroke();
             }}
             break;
         case 'circle':
             ctx.beginPath();
-            ctx.arc(cx + cmd.x, cy - cmd.y, cmd.radius, 0, Math.PI * 2);
+            ctx.arc(cx + cmd.x * s, cy - cmd.y * s, cmd.radius * s, 0, Math.PI * 2);
             if (cmd.fill) {{
                 ctx.fillStyle = cmd.fill;
                 ctx.fill();
             }}
             ctx.strokeStyle = cmd.color || '#000';
-            ctx.lineWidth = cmd.width || 1;
+            ctx.lineWidth = Math.max(1, (cmd.width || 1) * s);
             ctx.stroke();
             break;
         case 'dot':
             ctx.beginPath();
-            ctx.arc(cx + cmd.x, cy - cmd.y, (cmd.size || 4) / 2, 0, Math.PI * 2);
+            ctx.arc(cx + cmd.x * s, cy - cmd.y * s, Math.max(2, ((cmd.size || 4) / 2) * s), 0, Math.PI * 2);
             ctx.fillStyle = cmd.color || '#000';
             ctx.fill();
             break;
         case 'text':
-            ctx.font = (cmd.fontSize || 12) + 'px ' + (cmd.fontFace || 'sans-serif');
+            ctx.font = Math.max(10, (cmd.fontSize || 12) * s) + 'px ' + (cmd.fontFace || 'sans-serif');
             ctx.fillStyle = cmd.color || '#000';
-            ctx.fillText(cmd.text, cx + cmd.x, cy - cmd.y);
+            ctx.fillText(cmd.text, cx + cmd.x * s, cy - cmd.y * s);
             break;
     }}
 }}

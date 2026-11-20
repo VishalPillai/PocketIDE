@@ -152,6 +152,12 @@ def run_source(source, callback=None, stdin_input=""):
 
     bridge = reset_bridge(callback)
 
+    if "turtle" in sys.modules:
+        try:
+            sys.modules["turtle"].reset_all()
+        except Exception:
+            pass
+
     try:
         builtins.input = live_input
         sys.stdin = stdin_stream
@@ -176,6 +182,16 @@ def run_source(source, callback=None, stdin_input=""):
 
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             runpy.run_path(str(path), run_name="__main__")
+
+        if "turtle" in sys.modules:
+            try:
+                t_mod = sys.modules["turtle"]
+                if hasattr(t_mod, "_get_screen"):
+                    scr = t_mod._get_screen()
+                    if scr and scr.turtles and any(len(t.commands) > 0 for t in scr.turtles):
+                        t_mod.done()
+            except Exception:
+                pass
 
         _patch_matplotlib_if_needed()
         exit_code = 0

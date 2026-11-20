@@ -32,6 +32,7 @@ import io.github.rosemoe.sora.langs.textmate.registry.model.ThemeModel
 import io.github.rosemoe.sora.langs.textmate.registry.provider.AssetsFileResolver
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.component.EditorAutoCompletion
+import io.github.rosemoe.sora.widget.component.EditorTextActionWindow
 import org.eclipse.tm4e.core.registry.IThemeSource
 
 private val LANGUAGE_GRAMMAR = mapOf(
@@ -115,6 +116,30 @@ fun SoraEditorView(
                 val completion = getComponent(EditorAutoCompletion::class.java).apply {
                     isEnabled = true
                     setEnabledAnimation(true)
+                }
+                val actionWindow = getComponent(EditorTextActionWindow::class.java)
+                runCatching {
+                    val panelRoot = actionWindow.view
+                    val hsv = panelRoot.findViewById<android.view.View>(io.github.rosemoe.sora.R.id.panel_hv) as? android.widget.HorizontalScrollView
+                    val innerLayout = hsv?.getChildAt(0) as? android.widget.LinearLayout
+                    if (innerLayout != null && innerLayout.findViewWithTag<android.view.View>("panel_btn_delete") == null) {
+                        val deleteBtn = android.widget.ImageButton(ctx).apply {
+                            tag = "panel_btn_delete"
+                            layoutParams = android.widget.LinearLayout.LayoutParams(
+                                (45 * ctx.resources.displayMetrics.density).toInt(),
+                                (45 * ctx.resources.displayMetrics.density).toInt()
+                            )
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setImageResource(android.R.drawable.ic_menu_delete)
+                            setColorFilter(android.graphics.Color.WHITE)
+                            contentDescription = "Delete"
+                            setOnClickListener {
+                                deleteText()
+                                actionWindow.dismiss()
+                            }
+                        }
+                        innerLayout.addView(deleteBtn)
+                    }
                 }
                 ensureTextMateRegistry(AssetsFileResolver(ctx.assets))
                 applyThemeScheme(themePreset)

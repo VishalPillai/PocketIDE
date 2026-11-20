@@ -399,6 +399,14 @@ def done():
     html = bridge.generate_turtle_html()
     from pocketide_gui_bridge import notify_gui_ready
     notify_gui_ready(html, screen.title_text)
+    import sys
+    sys.stdout.write(f"\n[Turtle Graphics] Generated {len(all_cmds)} drawing steps. Opening canvas...\n")
+
+
+def reset_all():
+    global _default_turtle
+    _default_turtle = None
+    Screen._instance = None
 
 
 def mainloop():

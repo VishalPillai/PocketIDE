@@ -148,29 +148,43 @@ class MainActivity : ComponentActivity() {
         var currentRunJob by remember { mutableStateOf<Job?>(null) }
         var liveOutput by remember { mutableStateOf("") }
         var liveError by remember { mutableStateOf("") }
+        val backStack = remember { mutableStateListOf<Screen>() }
+
+        fun navigateTo(target: Screen) {
+            if (target != screen) {
+                if (target == Screen.HOME) {
+                    backStack.clear()
+                } else {
+                    backStack.add(screen)
+                }
+                screen = target
+            }
+        }
+
+        fun navigateBack() {
+            when {
+                dialog != null -> dialog = null
+                showFileTree -> showFileTree = false
+                backStack.isNotEmpty() -> {
+                    val prev = backStack.removeAt(backStack.lastIndex)
+                    screen = prev
+                }
+                screen != Screen.HOME -> {
+                    screen = Screen.HOME
+                }
+            }
+        }
 
         val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri != null) {
                 store.setWorkspace(uri)
                 fileTreeVm.refresh()
-                screen = Screen.EDITOR
+                navigateTo(Screen.EDITOR)
             }
         }
 
         BackHandler(enabled = screen != Screen.HOME || showFileTree || dialog != null) {
-            when {
-                dialog != null -> dialog = null
-                showFileTree -> showFileTree = false
-                screen == Screen.SETTINGS || screen == Screen.AI -> {
-                    screen = if (editorVm.tabs.isNotEmpty()) Screen.EDITOR else Screen.HOME
-                }
-                screen == Screen.TERMINAL || screen == Screen.PREVIEW -> {
-                    screen = Screen.EDITOR
-                }
-                screen == Screen.EDITOR -> {
-                    screen = Screen.HOME
-                }
-            }
+            navigateBack()
         }
 
         fun openFile(file: WorkspaceFile) {
@@ -183,7 +197,7 @@ class MainActivity : ComponentActivity() {
                     aiVm.activeFileName = file.name
                 }
             }
-            screen = Screen.EDITOR
+            navigateTo(Screen.EDITOR)
         }
 
         LaunchedEffect(screen, editorVm.activeTab?.text) {
@@ -208,7 +222,7 @@ class MainActivity : ComponentActivity() {
                         "✓ Overwrote ${tab.name} with clean code",
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
-                    screen = Screen.EDITOR
+                    navigateTo(Screen.EDITOR)
                 }
             }
         }
@@ -238,12 +252,12 @@ class MainActivity : ComponentActivity() {
                     val res = CodeRunner.runCode(this@MainActivity, tab.name, tab.text)
                     executionResult = res
                     isExecuting = false
-                    screen = Screen.PREVIEW
+                    navigateTo(Screen.PREVIEW)
                 }
                 return
             }
 
-            screen = Screen.TERMINAL
+            navigateTo(Screen.TERMINAL)
             isExecuting = true
             isWaitingForInput = false
             inputPrompt = ""
@@ -317,7 +331,7 @@ class MainActivity : ComponentActivity() {
                             htmlContent = urlOrHtml,
                             title = title
                         )
-                        screen = Screen.PREVIEW
+                        navigateTo(Screen.PREVIEW)
                     }
                 }
             )
@@ -352,7 +366,7 @@ class MainActivity : ComponentActivity() {
                     isWaitingForInput = false
                     inputPrompt = ""
                     if (res.isHtmlPreview) {
-                        screen = Screen.PREVIEW
+                        navigateTo(Screen.PREVIEW)
                     }
                 }
             }
@@ -397,9 +411,7 @@ class MainActivity : ComponentActivity() {
                         },
                         navigationIcon = {
                             if (screen != Screen.HOME) {
-                                IconButton({
-                                    screen = if (screen == Screen.TERMINAL || screen == Screen.PREVIEW || ((screen == Screen.SETTINGS || screen == Screen.AI) && editorVm.tabs.isNotEmpty())) Screen.EDITOR else Screen.HOME
-                                }) {
+                                IconButton(onClick = ::navigateBack) {
                                     Icon(Icons.Default.ArrowBack, "Back")
                                 }
                             }
@@ -434,15 +446,15 @@ class MainActivity : ComponentActivity() {
             ) { currentScreen ->
                 when (currentScreen) {
                     Screen.HOME -> HomeScreen(
-                        onNewFile = { screen = Screen.EDITOR; dialog = "new_file" },
+                        onNewFile = { navigateTo(Screen.EDITOR); dialog = "new_file" },
                         onOpenFolder = { folderPicker.launch(null) },
-                        onReturnToWorkspace = { screen = Screen.EDITOR },
+                        onReturnToWorkspace = { navigateTo(Screen.EDITOR) },
                         hasWorkspace = store.hasWorkspace(),
                         workspaceName = store.workspaceName(),
                         recentFiles = store.getRecentFiles(),
                         onOpenRecentFile = { (name, uri) -> openFile(WorkspaceFile(name, uri, false)) },
-                        onOpenAi = { screen = Screen.AI },
-                        onSettings = { screen = Screen.SETTINGS },
+                        onOpenAi = { navigateTo(Screen.AI) },
+                        onSettings = { navigateTo(Screen.SETTINGS) },
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -459,8 +471,8 @@ class MainActivity : ComponentActivity() {
                                 showLineNumbers = showLineNumbers,
                                 onOpenExplorer = { showFileTree = true },
                                 onQuickOpen = { dialog = "quick_open" },
-                                onOpenAi = { screen = Screen.AI },
-                                onOpenSettings = { screen = Screen.SETTINGS },
+                                onOpenAi = { navigateTo(Screen.AI) },
+                                onOpenSettings = { navigateTo(Screen.SETTINGS) },
                                 onOpenMenu = { dialog = "menu" },
                                 onRun = ::runActiveFile,
                                 onAiPromptPush = { prompt -> aiVm.send(prompt) },
@@ -587,7 +599,7 @@ class MainActivity : ComponentActivity() {
                                         "✓ Overwrote ${tab.name} with clean code",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
-                                    screen = Screen.EDITOR
+                                    navigateTo(Screen.EDITOR)
                                 }
                             },
                             onInsertAtCursor = { code ->
@@ -602,10 +614,10 @@ class MainActivity : ComponentActivity() {
                                         "✓ Inserted code into ${tab.name}",
                                         android.widget.Toast.LENGTH_SHORT
                                     ).show()
-                                    screen = Screen.EDITOR
+                                    navigateTo(Screen.EDITOR)
                                 }
                             },
-                            onOpenEditor = { screen = Screen.EDITOR },
+                            onOpenEditor = { navigateTo(Screen.EDITOR) },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -617,7 +629,7 @@ class MainActivity : ComponentActivity() {
                             onRevokeFolder = {
                                 store.clearWorkspaceAccess()
                                 fileTreeVm.refresh()
-                                screen = Screen.HOME
+                                navigateTo(Screen.HOME)
                             },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -637,7 +649,8 @@ class MainActivity : ComponentActivity() {
                                 liveError = ""
                                 executionResult = ExecutionResult(title = executionResult.title, output = "", error = "")
                             },
-                            onClose = { screen = Screen.EDITOR },
+                            onOpenPreview = { navigateTo(Screen.PREVIEW) },
+                            onClose = ::navigateBack,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -648,7 +661,7 @@ class MainActivity : ComponentActivity() {
                             fileName = if (executionResult.title.isNotBlank()) executionResult.title else (editorVm.activeTab?.name ?: "Preview"),
                             onClose = {
                                 if (isExecuting) onStopExecution()
-                                screen = Screen.EDITOR
+                                navigateBack()
                             },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -816,7 +829,7 @@ class MainActivity : ComponentActivity() {
                     settingsVm.setThemePreset(next)
                     dialog = null
                 },
-                onSettings = { dialog = null; screen = Screen.SETTINGS },
+                onSettings = { dialog = null; navigateTo(Screen.SETTINGS) },
                 onDismiss = { dialog = null }
             )
             "source_control" -> {

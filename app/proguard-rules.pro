@@ -2,5 +2,6 @@
 -keep class org.eclipse.tm4e.** { *; }
 -dontwarn io.github.rosemoe.**
 -dontwarn org.eclipse.tm4e.**
+-dontwarn com.google.errorprone.annotations.**
 -keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
