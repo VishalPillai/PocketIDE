@@ -270,13 +270,18 @@ class GuiBridge:
 <title>PocketIDE Turtle Graphics</title>
 <style>
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+html, body {{
+    width: 100%;
+    height: 100%;
+}}
 body {{
     background: #181818;
     color: #e0e0e0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100%;
+    min-height: 100%;
     overflow: hidden;
 }}
 #toolbar {{
@@ -310,11 +315,15 @@ body {{
     padding: 8px;
 }}
 canvas {{
+    display: block;
+    flex: 0 0 auto;
+    width: 90vw;
+    height: 90vw;
     background: #ffffff;
     box-shadow: 0 4px 20px rgba(0,0,0,0.5);
     border-radius: 8px;
-    max-width: 96vw;
-    max-height: 80vh;
+    max-width: 600px;
+    max-height: 600px;
     object-fit: contain;
 }}
 #status {{
@@ -340,6 +349,24 @@ const data = {data_json};
 const canvas = document.getElementById('turtleCanvas');
 const ctx = canvas.getContext('2d');
 const status = document.getElementById('status');
+const canvasContainer = document.getElementById('canvas-container');
+
+function layoutCanvas() {{
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 600;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 600;
+    const toolbarHeight = document.getElementById('toolbar').getBoundingClientRect().height;
+    const containerHeight = Math.max(120, viewportHeight - toolbarHeight);
+    const canvasSize = Math.max(100, Math.min(600, viewportWidth * 0.9, containerHeight - 16));
+    document.documentElement.style.height = viewportHeight + 'px';
+    document.body.style.height = viewportHeight + 'px';
+    canvasContainer.style.height = containerHeight + 'px';
+    canvasContainer.style.flex = 'none';
+    canvas.style.width = canvasSize + 'px';
+    canvas.style.height = canvasSize + 'px';
+}}
+
+layoutCanvas();
+window.addEventListener('resize', layoutCanvas);
 
 let animIndex = 0;
 let animTimer = null;

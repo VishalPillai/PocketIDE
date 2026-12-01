@@ -5,3 +5,9 @@
 -dontwarn com.google.errorprone.annotations.**
 -keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
+-keep class com.chaquo.python.** { *; }
+-keepclassmembers class com.pocketide.app.execution.LiveRunnerCallback { public *; }
+-keep class kotlin.jvm.functions.** { *; }
+-keep class kotlin.jvm.internal.FunctionBase { *; }
+-keep class kotlin.reflect.KAnnotatedElement { *; }
+-dontwarn org.jetbrains.annotations.NotNull

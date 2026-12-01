@@ -319,7 +319,7 @@ fun SettingsScreen(
             OutlinedTextField(
                 value = aiBaseUrl,
                 onValueChange = { settingsVm.setAiBaseUrl(it) },
-                label = { Text("Base URL") },
+                label = { Text(if (aiProviderPreset == "custom") "Base URL or full endpoint URL" else "Base URL") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -386,10 +386,15 @@ fun SettingsScreen(
                     value = aiCustomBodyTemplate,
                     onValueChange = { settingsVm.setAiCustomBodyTemplate(it) },
                     label = { Text("Request body template (JSON)") },
-                    placeholder = { Text("{\"model\":\"{{MODEL}}\",\"prompt\":\"{{PROMPT}}\"}") },
+                    placeholder = { Text("{\"model\":\"{{MODEL}}\",\"messages\":{{MESSAGES}},\"stream\":false}") },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Leave the body blank for an OpenAI-compatible request. In a custom template, quote {{MODEL}}, {{SYSTEM}}, and {{PROMPT}} as JSON strings; {{MESSAGES}} inserts the full messages array.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
             item {
@@ -397,7 +402,7 @@ fun SettingsScreen(
                     value = aiCustomResponsePath,
                     onValueChange = { settingsVm.setAiCustomResponsePath(it) },
                     label = { Text("Response text path (dot-notation)") },
-                    placeholder = { Text("e.g. choices.0.message.content") },
+                    placeholder = { Text("choices.0.message.content") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

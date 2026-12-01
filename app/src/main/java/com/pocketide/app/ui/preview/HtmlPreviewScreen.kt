@@ -94,6 +94,7 @@ fun HtmlPreviewScreen(
                     settings.domStorageEnabled = true
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = true
+                    tag = html
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
@@ -115,15 +116,18 @@ fun HtmlPreviewScreen(
             },
             update = { view ->
                 webViewRef = view
-                if (html.startsWith("http://") || html.startsWith("https://")) {
-                    if (view.url != html) view.loadUrl(html)
-                } else {
-                    view.loadDataWithBaseURL("https://pocketide.app", html, "text/html", "UTF-8", null)
+                if (view.tag != html) {
+                    view.tag = html
+                    if (html.startsWith("http://") || html.startsWith("https://")) {
+                        view.loadUrl(html)
+                    } else {
+                        view.loadDataWithBaseURL("https://pocketide.app", html, "text/html", "UTF-8", null)
+                    }
                 }
             },
             modifier = Modifier
-                .fillMaxSize()
                 .weight(1f)
+                .fillMaxWidth()
         )
     }
 }

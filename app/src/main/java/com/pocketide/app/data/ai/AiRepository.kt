@@ -16,6 +16,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -251,17 +252,43 @@ class AiRepository(
             val systemMsg = fileContext?.takeIf { it.isNotBlank() }
                 ?.let { "File context:\n```\n$it\n```" } ?: ""
             val userPrompt = history.lastOrNull { it.role == "user" }?.content ?: ""
-            var template = settings.aiCustomBodyTemplate
-            template = template.replace("{{MODEL}}", settings.aiModel)
-            template = template.replace("{{SYSTEM}}", systemMsg)
-            template = template.replace("{{PROMPT}}", userPrompt)
-
-            val body = template.toRequestBody("application/json".toMediaType())
-            val url = settings.aiBaseUrl.trimEnd('/') + settings.aiRequestPath
-
-            val reqBuilder = Request.Builder().url(url).post(body)
-            if (apiKey.isNotBlank()) reqBuilder.addHeader("Authorization", "Bearer $apiKey")
-            val request = reqBuilder.build()
+            val bodyText = try {
+                CustomAiEndpoint.renderBody(
+                    settings.aiCustomBodyTemplate,
+                    settings.aiModel,
+                    systemMsg,
+                    userPrompt,
+                    buildOpenAiMessages(history, fileContext, fileName)
+                )
+            } catch (e: JSONException) {
+                trySend(AiStreamEvent.Error("Custom request template did not produce valid JSON: ${e.message}"))
+                close()
+                return@callbackFlow
+            }
+            val url = try {
+                CustomAiEndpoint.buildUrl(settings.aiBaseUrl, settings.aiRequestPath)
+            } catch (e: IllegalArgumentException) {
+                trySend(AiStreamEvent.Error(e.message ?: "Invalid custom endpoint URL"))
+                close()
+                return@callbackFlow
+            }
+            val request = try {
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .addHeader("Content-Type", "application/json")
+                    .post(bodyText.toRequestBody("application/json".toMediaType()))
+                if (apiKey.isNotBlank()) reqBuilder.addHeader("Authorization", "Bearer $apiKey")
+                reqBuilder.build()
+            } catch (e: JSONException) {
+                trySend(AiStreamEvent.Error("Custom request template did not produce valid JSON: ${e.message}"))
+                close()
+                return@callbackFlow
+            } catch (e: IllegalArgumentException) {
+                trySend(AiStreamEvent.Error(e.message ?: "Invalid custom request"))
+                close()
+                return@callbackFlow
+            }
+            val responsePath = settings.aiCustomResponsePath.ifBlank { CustomAiEndpoint.DEFAULT_RESPONSE_PATH }
 
             client.newCall(request).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -270,23 +297,24 @@ class AiRepository(
                 }
                 override fun onResponse(call: Call, response: Response) {
                     if (!response.isSuccessful) {
-                        trySend(AiStreamEvent.Error("HTTP ${response.code}: ${response.message}"))
+                        val error = response.use { "HTTP ${it.code}: ${it.message}" }
+                        trySend(AiStreamEvent.Error(error))
                         close()
                         return
                     }
-                    val text = runCatching {
-                        val json = JSONObject(response.body?.string() ?: "{}")
-                        val path = settings.aiCustomResponsePath.split('.')
-                        var node: Any = json
-                        for (key in path) {
-                            node = when (node) {
-                                is JSONObject -> node.get(key)
-                                is JSONArray -> node.get(key.toInt())
-                                else -> ""
-                            }
+                    val text = try {
+                        response.use {
+                            CustomAiEndpoint.extractResponse(it.body?.string().orEmpty(), responsePath)
                         }
-                        node.toString()
-                    }.getOrElse { "Could not parse response: ${it.message}" }
+                    } catch (e: JSONException) {
+                        trySend(AiStreamEvent.Error("Could not parse custom endpoint JSON response: ${e.message}"))
+                        close()
+                        return
+                    } catch (e: IllegalArgumentException) {
+                        trySend(AiStreamEvent.Error(e.message ?: "Could not extract the custom endpoint response"))
+                        close()
+                        return
+                    }
                     trySend(AiStreamEvent.Token(text))
                     trySend(AiStreamEvent.Done)
                     close()

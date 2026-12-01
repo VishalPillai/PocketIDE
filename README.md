@@ -9,10 +9,11 @@ Python execution support, and configurable AI-provider integration.
 ### Requirements
 
 - JDK 17
-- Android SDK with Android 14 (API 34) and Android SDK Build-Tools 34.0.0
+- Python 3.11
+- Android SDK with Android 16 (API 36) and Android SDK Build-Tools 36.0.0
 - Internet access for Gradle and dependency downloads
 
-Android Studio is optional. The Gradle wrapper downloads Gradle 8.7 when
+Android Studio is optional. The Gradle wrapper downloads Gradle 8.13 when
 needed. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to your Android SDK location.
 Do not commit `local.properties`; create it locally only if your Gradle setup
 needs an explicit SDK path.
@@ -45,7 +46,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Project notes
 
-- The app targets Android 14 (API 34) and supports Android 8.0 (API 26) and
+- The app targets Android 16 (API 36) and supports Android 8.0 (API 26) and
   newer.
 - AI features use provider settings configured by the user in the app. A
   provider account or API key may be required.

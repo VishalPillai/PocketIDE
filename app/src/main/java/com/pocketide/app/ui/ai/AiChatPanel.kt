@@ -321,6 +321,9 @@ private fun AiSettingsDialog(
     val aiProviderPreset by settingsVm.aiProviderPresetState
     val aiModel by settingsVm.aiModelState
     val aiBaseUrl by settingsVm.aiBaseUrlState
+    val aiRequestPath by settingsVm.aiRequestPathState
+    val aiCustomBodyTemplate by settingsVm.aiCustomBodyTemplateState
+    val aiCustomResponsePath by settingsVm.aiCustomResponsePathState
     var apiKeyInput by remember { mutableStateOf(aiVm.apiKey) }
     var apiKeyVisible by remember { mutableStateOf(false) }
     var keySaved by remember { mutableStateOf(false) }
@@ -453,11 +456,46 @@ private fun AiSettingsDialog(
                 OutlinedTextField(
                     value = aiBaseUrl,
                     onValueChange = { settingsVm.setAiBaseUrl(it) },
-                    label = { Text("Base URL") },
+                    label = { Text(if (aiProviderPreset == "custom") "Base URL or full endpoint URL" else "Base URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp)
                 )
+
+                if (aiProviderPreset == "custom") {
+                    Text(
+                        "Enter a full endpoint URL and leave the path as /, or enter a base URL and set its request path. Leave the body blank for an OpenAI-compatible request.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = aiRequestPath,
+                        onValueChange = { settingsVm.setAiRequestPath(it) },
+                        label = { Text("Request path") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    OutlinedTextField(
+                        value = aiCustomBodyTemplate,
+                        onValueChange = { settingsVm.setAiCustomBodyTemplate(it) },
+                        label = { Text("Request body template (JSON)") },
+                        placeholder = { Text("{\"model\":\"{{MODEL}}\",\"messages\":{{MESSAGES}},\"stream\":false}") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    OutlinedTextField(
+                        value = aiCustomResponsePath,
+                        onValueChange = { settingsVm.setAiCustomResponsePath(it) },
+                        label = { Text("Response text path") },
+                        placeholder = { Text("choices.0.message.content") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
