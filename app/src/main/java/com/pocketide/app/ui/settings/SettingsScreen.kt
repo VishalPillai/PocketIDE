@@ -420,7 +420,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                "Off by default. Builds run on GitHub Actions, so no Android SDK is downloaded to this device. When you build, Pocket IDE uploads a filtered workspace snapshot to a temporary GitHub branch and downloads the APK. This uses mobile data and GitHub Actions minutes; turn this off or remove the saved token to opt out.",
+                "Off by default. Builds run on GitHub Actions, so no Android SDK is downloaded to this device. When you build, Pocket IDE uploads a filtered workspace snapshot, publishes the APK as a new GitHub Release, and downloads a copy for you. This uses mobile data and GitHub Actions minutes; turn this off or remove the saved token to opt out.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(bottom = 8.dp)

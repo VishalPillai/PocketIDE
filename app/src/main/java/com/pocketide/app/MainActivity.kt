@@ -838,7 +838,7 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 "This will upload ${archive?.fileCount ?: 0} files " +
                                     "(${archive?.let { "%.1f MB".format(it.byteCount / (1024f * 1024f)) } ?: "0 MB"}) " +
-                                    "to ${settingsVm.githubBuildRepositoryState.value} and run GitHub Actions on a temporary branch."
+                                    "to ${settingsVm.githubBuildRepositoryState.value}, run GitHub Actions, and publish the debug APK as a new GitHub Release."
                             )
                             Text(
                                 "The upload uses mobile data. Generated/cache folders, .github workflows, local.properties, and common key files are excluded. Review your workspace for other secrets before continuing.",
@@ -887,7 +887,8 @@ class MainActivity : ComponentActivity() {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("The debug APK was built successfully.")
                             if (result != null) {
-                                Text("GitHub run: ${result.runUrl}", style = MaterialTheme.typography.bodySmall)
+                                Text("GitHub Release: ${result.releaseUrl}", style = MaterialTheme.typography.bodySmall)
+                                Text("Build run: ${result.runUrl}", style = MaterialTheme.typography.bodySmall)
                                 result.cleanupWarning?.let {
                                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                                 }

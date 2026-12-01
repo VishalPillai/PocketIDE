@@ -1,6 +1,7 @@
 .gradle/
 .kotlin/
-**/build/
+/build/
+/*/build/
 **/node_modules/
 local.properties
 *.iml
@@ -10,5 +11,9 @@ local.properties
 *.apk
 *.aab
 *.class
+*.py[cod]
+__pycache__/
+/tmp_ui/
+/ui_inspect.xml
 .DS_Store
 Thumbs.db

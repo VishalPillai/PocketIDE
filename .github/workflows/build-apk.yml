@@ -57,9 +57,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  publish:
+    needs: build
+    if: success()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: pocketide-debug-apk
+          path: release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pocketide-build-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Pocket IDE build ${{ github.run_id }}.${{ github.run_attempt }}
+          body: APK built from an on-demand Pocket IDE workspace snapshot.
+          target_commitish: ${{ github.sha }}
+          files: release-assets/*.apk
+          make_latest: true
+
   cleanup:
     if: always()
-    needs: build
+    needs: [build, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
